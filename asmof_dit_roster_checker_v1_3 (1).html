@@ -1,0 +1,1785 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ASMOF DiT Roster Checker</title>
+  <!--
+    ASMOF NSW Doctor in Training Roster Checker, v1.3 (draft for review)
+    Built with Claude (Anthropic) for ASMOF NSW, July 2026.
+    Checks rosters against: Public Hospital Medical Officers (State) Award 2023 (varied 1 Jul 2024);
+    PD2019_027 Employment Arrangements for Medical Officers; NSW Health Rostering Resource Manual (May 2025);
+    SafeWork NSW Code of Practice, Managing the risk of fatigue at work (commenced 20 Feb 2026);
+    SafeWork NSW Healthcare and social assistance industry Code of Practice, Part 3.2 Fatigue (commenced 20 Feb 2026).
+    All clause and section references verified against source instruments on 2 July 2026.
+    Roster text/ICS/xlsx parsers adapted from ASMOF Smart Hours v1.0.4.
+    All data stays in the member's browser (localStorage). No server component.
+  -->
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..700;1,9..40,300..700&family=DM+Mono:wght@400;500&display=swap');
+
+    .asmof-roster {
+      --navy: #0E2841;
+      --navy-light: #163456;
+      --charcoal: #58585B;
+      --asmof-red: #D52A54;
+      --asmof-red-light: #fdf0f3;
+      --asmof-red-border: #e8a0b3;
+      --ok: #1f7a4d;
+      --ok-bg: #e8f3ed;
+      --note-amber: #8a6d1f;
+      --note-bg: #faf3e2;
+      --surface: #ffffff;
+      --surface-alt: #f7f7f8;
+      --border: #d8dde3;
+      --border-light: #eaedf0;
+      --text: #2d2d2f;
+      --text-muted: #58585B;
+      --text-faint: #8a8c8f;
+      --radius: 10px;
+      --radius-sm: 6px;
+
+      font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--text);
+      line-height: 1.5;
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    .asmof-roster *, .asmof-roster *::before, .asmof-roster *::after { box-sizing: border-box; }
+
+    /* Header */
+    .asmof-roster .calc-header {
+      background: var(--navy);
+      color: #fff;
+      padding: 28px 32px 20px;
+      border-radius: var(--radius) var(--radius) 0 0;
+      position: relative;
+    }
+    .asmof-roster .calc-header::after {
+      content: '';
+      position: absolute; bottom: 0; left: 0; right: 0; height: 4px;
+      background: linear-gradient(to right, var(--asmof-red) 35%, var(--charcoal) 35%);
+    }
+    .asmof-roster .calc-header h1 {
+      font-size: 24px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 4px;
+    }
+    .asmof-roster .calc-header p { font-size: 13px; color: rgba(255,255,255,0.6); margin: 0; }
+    .asmof-roster .calc-header p a { color: rgba(255,255,255,0.8); text-decoration: underline; text-underline-offset: 2px; }
+    .asmof-roster .calc-header p a:hover { color: #fff; }
+
+    /* Cards */
+    .asmof-roster .card { background: var(--surface); border: 1px solid var(--border); padding: 22px 26px; }
+    .asmof-roster .card + .card { border-top: none; }
+    .asmof-roster .card:last-child { border-radius: 0 0 var(--radius) var(--radius); }
+    .asmof-roster .card-title { font-size: 15px; font-weight: 700; color: var(--navy); margin: 0 0 14px; letter-spacing: -0.01em; }
+    .asmof-roster .card-sub { font-size: 13px; color: var(--text-muted); margin: -8px 0 14px; }
+
+    /* Fields */
+    .asmof-roster .input-grid { display: grid; gap: 14px 20px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+    .asmof-roster .field label {
+      display: block; font-size: 12px; font-weight: 600; color: var(--text-muted);
+      text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 5px;
+    }
+    .asmof-roster .field input[type=date], .asmof-roster .field input[type=text], .asmof-roster .field input[type=number], .asmof-roster .field select {
+      width: 100%; padding: 8px 10px; font-size: 14px; font-family: inherit;
+      border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; color: var(--text);
+    }
+    .asmof-roster .field input:focus, .asmof-roster .field select:focus { outline: 2px solid var(--navy); outline-offset: 0; }
+
+    /* Tooltip (anchored above, as per RoPP v6) */
+    .asmof-roster .tip {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 15px; height: 15px; border-radius: 50%;
+      border: 1px solid var(--asmof-red); color: var(--asmof-red);
+      font-size: 10px; font-weight: 700; cursor: help; position: relative;
+      margin-left: 4px; vertical-align: 1px; text-transform: none;
+    }
+    .asmof-roster .tip .tipbox {
+      display: none; position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+      width: 270px; background: var(--navy); color: #fff; font-size: 12px; font-weight: 400;
+      line-height: 1.5; padding: 10px 12px; border-radius: var(--radius-sm); z-index: 40;
+      letter-spacing: 0; text-transform: none; text-align: left;
+    }
+    .asmof-roster .tip:hover .tipbox, .asmof-roster .tip:focus .tipbox { display: block; }
+
+    /* Buttons */
+    .asmof-roster .btn {
+      display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px;
+      font-size: 13px; font-weight: 600; font-family: inherit; border-radius: var(--radius-sm);
+      border: 1px solid var(--navy); background: var(--navy); color: #fff; cursor: pointer;
+    }
+    .asmof-roster .btn:hover { background: var(--navy-light); }
+    .asmof-roster .btn.ghost { background: #fff; color: var(--navy); border-color: var(--border); }
+    .asmof-roster .btn.ghost:hover { border-color: var(--navy); }
+    .asmof-roster .btn.danger { background: #fff; color: var(--asmof-red); border-color: var(--asmof-red-border); }
+    .asmof-roster .btn.sm { padding: 5px 10px; font-size: 12px; }
+
+    /* Toggle */
+    .asmof-roster .switch, .asmof-roster .field label.switch {
+      position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+      font-size: 13px; font-weight: 400; color: var(--text);
+      text-transform: none; letter-spacing: normal; margin-bottom: 0;
+    }
+    .asmof-roster .switch input { position: absolute; opacity: 0; }
+    .asmof-roster .switch .track {
+      width: 34px; height: 19px; border-radius: 10px; background: #c9ced4; position: relative; transition: background .15s; flex-shrink: 0;
+    }
+    .asmof-roster .switch .track::after {
+      content: ''; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px;
+      border-radius: 50%; background: #fff; transition: left .15s;
+    }
+    .asmof-roster .switch input:checked + .track { background: var(--asmof-red); }
+    .asmof-roster .switch input:checked + .track::after { left: 17px; }
+    .asmof-roster .switch input:focus-visible + .track { outline: 2px solid var(--navy); }
+
+    /* Palette */
+    .asmof-roster .palette { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+    .asmof-roster .pal-chip {
+      display: inline-flex; flex-direction: column; align-items: flex-start; padding: 7px 12px;
+      border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-alt);
+      cursor: grab; user-select: none; font-size: 12px; line-height: 1.3; position: relative;
+    }
+    .asmof-roster .pal-chip strong { font-size: 13px; color: var(--navy); }
+    .asmof-roster .pal-chip .t { font-family: 'DM Mono', monospace; color: var(--text-muted); font-size: 11px; }
+    .asmof-roster .pal-chip.armed { border-color: var(--asmof-red); background: var(--asmof-red-light); box-shadow: 0 0 0 1px var(--asmof-red); }
+    .asmof-roster .pal-chip.status-chip { justify-content: center; }
+    .asmof-roster .pal-chip:active { cursor: grabbing; }
+    .asmof-roster .pal-hint { font-size: 12px; color: var(--text-faint); margin: 2px 0 0; }
+    .asmof-roster .pal-chip.add-chip { border-style: dashed; background: #fff; color: var(--navy); justify-content: center; cursor: pointer; }
+    .asmof-roster .pal-edit { position: absolute; top: 1px; right: 4px; font-size: 11px; color: var(--text-faint); cursor: pointer; line-height: 1; }
+    .asmof-roster .pal-edit:hover { color: var(--navy); }
+    .asmof-roster .chip.on-oncall { background: #fff; border: 1px dashed var(--navy); color: var(--navy); font-weight: 700; }
+    .asmof-roster .rc-add { font-size: 11px; font-family: inherit; color: var(--navy); background: none; border: 1px dashed var(--border); border-radius: 20px; padding: 3px 9px; cursor: pointer; }
+    .asmof-roster .rc-add:hover { border-color: var(--navy); }
+    .asmof-roster .rc-del { font-size: 13px; color: var(--asmof-red); cursor: pointer; background: none; border: none; padding: 0 2px; font-family: inherit; }
+
+    /* Grid */
+    .asmof-roster .week-label {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--text-faint); padding: 14px 2px 6px;
+    }
+    .asmof-roster .week-block { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: #fff; }
+    .asmof-roster .day-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--border-light); }
+    .asmof-roster .day-row:last-child { border-bottom: none; }
+    .asmof-roster .day-row.weekend { background: var(--surface-alt); }
+    .asmof-roster .day-row.holiday { background: var(--note-bg); }
+    .asmof-roster .day-row.dragover { outline: 2px dashed var(--asmof-red); outline-offset: -2px; background: var(--asmof-red-light); }
+    .asmof-roster .day-id { min-width: 96px; font-size: 13px; }
+    .asmof-roster .day-id .dn { font-weight: 700; color: var(--navy); }
+    .asmof-roster .day-id .ph-name { display: block; font-size: 10px; color: var(--note-amber); font-weight: 600; }
+    .asmof-roster .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+    .asmof-roster .chip {
+      font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 20px;
+      border: 1px solid var(--border); background: #fff; color: var(--text-muted); cursor: pointer; font-family: inherit;
+    }
+    .asmof-roster .chip.on-working { background: var(--navy); border-color: var(--navy); color: #fff; }
+    .asmof-roster .chip.on-leave { background: var(--note-bg); border-color: var(--note-amber); color: var(--note-amber); }
+    .asmof-roster .chip.on-ado { background: #eef0fb; border-color: #7c86d8; color: #4a56b8; }
+    .asmof-roster .chip.on-off { background: var(--surface-alt); border-color: var(--charcoal); color: var(--charcoal); }
+    .asmof-roster .chip.on-ph { background: var(--note-bg); border-color: var(--note-amber); color: var(--note-amber); }
+    .asmof-roster .times { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .asmof-roster .times input[type=time] {
+      padding: 4px 6px; font-size: 13px; font-family: 'DM Mono', monospace;
+      border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; color: var(--text); width: 92px;
+    }
+    .asmof-roster .times .tl { font-size: 10px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.04em; }
+    .asmof-roster .actual-wrap { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .asmof-roster .actual-wrap input[type=time] { border-style: dashed; }
+    .asmof-roster .day-flags { margin-left: auto; display: flex; gap: 4px; align-items: center; }
+    .asmof-roster .fdot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    .asmof-roster .fdot.breach { background: var(--asmof-red); }
+    .asmof-roster .fdot.risk { background: var(--note-amber); }
+    .asmof-roster .fdot.info { background: var(--text-faint); }
+    .asmof-roster .fcount { font-size: 11px; color: var(--text-faint); }
+
+    /* Findings */
+    .asmof-roster .tier { margin-bottom: 18px; }
+    .asmof-roster .tier-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+    .asmof-roster .tier-head h3 { font-size: 14px; font-weight: 700; color: var(--navy); margin: 0; }
+    .asmof-roster .tier-head .tally { font-size: 12px; color: var(--text-muted); }
+    .asmof-roster .tier-note { font-size: 12px; color: var(--text-muted); margin: 0 0 8px; }
+    .asmof-roster .finding {
+      display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px;
+      border: 1px solid var(--border-light); border-radius: var(--radius-sm); margin-bottom: 6px; background: #fff;
+    }
+    .asmof-roster .finding.sev-breach { border-left: 3px solid var(--asmof-red); }
+    .asmof-roster .finding.sev-risk, .asmof-roster .finding.sev-advisory { border-left: 3px solid var(--note-amber); }
+    .asmof-roster .finding.sev-info { border-left: 3px solid var(--border); }
+    .asmof-roster .finding .fmsg { font-size: 13px; flex: 1; }
+    .asmof-roster .fbadges { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; max-width: 40%; }
+    .asmof-roster .cite {
+      font-size: 10.5px; font-weight: 600; color: var(--navy); background: var(--surface-alt);
+      border: 1px solid var(--border); border-radius: 20px; padding: 2px 8px; text-align: right;
+    }
+    .asmof-roster .basis-worked {
+      font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+      color: var(--asmof-red); background: var(--asmof-red-light); border: 1px solid var(--asmof-red-border);
+      border-radius: 20px; padding: 1px 7px;
+    }
+    .asmof-roster .allclear {
+      display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-radius: var(--radius-sm);
+      background: var(--ok-bg); color: var(--ok); font-size: 13px; font-weight: 600; margin-bottom: 6px;
+    }
+
+    /* Report */
+    .asmof-roster pre.report {
+      background: var(--surface-alt); border: 1px solid var(--border); border-radius: var(--radius-sm);
+      padding: 14px; font-family: 'DM Mono', monospace; font-size: 11.5px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; margin: 10px 0 0;
+    }
+
+    /* Import area */
+    .asmof-roster textarea {
+      width: 100%; min-height: 130px; font-family: 'DM Mono', monospace; font-size: 12px; padding: 10px;
+      border: 1px solid var(--border); border-radius: var(--radius-sm); resize: vertical; color: var(--text);
+    }
+    .asmof-roster .preview-list { max-height: 210px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; }
+    .asmof-roster .note-box {
+      font-size: 12px; color: var(--text-muted); line-height: 1.55; padding: 9px 11px;
+      background: var(--surface-alt); border-radius: var(--radius-sm); margin-bottom: 10px;
+    }
+    .asmof-roster .warn-box {
+      font-size: 12.5px; color: var(--note-amber); line-height: 1.55; padding: 9px 11px;
+      background: var(--note-bg); border: 1px solid #e4d5a3; border-radius: var(--radius-sm);
+    }
+
+    /* Dropzone overlay */
+    .asmof-roster .dropzone-overlay {
+      position: fixed; inset: 0; background: rgba(14,40,65,0.82); z-index: 100;
+      display: none; align-items: center; justify-content: center; color: #fff;
+      font-size: 18px; font-weight: 600; text-align: center; padding: 40px;
+    }
+    .asmof-roster .dropzone-overlay.show { display: flex; }
+    .asmof-roster .dz-inner { border: 2px dashed rgba(255,255,255,0.6); border-radius: var(--radius); padding: 40px 60px; }
+    .asmof-roster .dz-inner small { display: block; font-size: 13px; font-weight: 400; color: rgba(255,255,255,0.7); margin-top: 6px; }
+
+    /* Toast */
+    .asmof-roster .toast {
+      position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%);
+      background: var(--navy); color: #fff; font-size: 13px; padding: 9px 16px;
+      border-radius: 20px; z-index: 120; opacity: 0; transition: opacity .2s; pointer-events: none;
+    }
+    .asmof-roster .toast.show { opacity: 1; }
+
+    .asmof-roster .src-list { font-size: 12.5px; color: var(--text-muted); line-height: 1.7; margin: 0; padding-left: 18px; }
+    .asmof-roster .src-list a { color: var(--navy); }
+    .asmof-roster .footer-note { font-size: 11.5px; color: var(--text-faint); margin-top: 12px; line-height: 1.55; }
+
+    @media (max-width: 640px) {
+      .asmof-roster { padding: 10px; }
+      .asmof-roster .calc-header { padding: 20px; }
+      .asmof-roster .calc-header h1 { font-size: 20px; }
+      .asmof-roster .card { padding: 16px; }
+      .asmof-roster .day-flags { margin-left: 0; width: 100%; }
+      .asmof-roster .fbadges { max-width: 100%; }
+    }
+    @media print {
+      .asmof-roster .btn, .asmof-roster .palette, .asmof-roster .pal-hint, .asmof-roster #import-card, .asmof-roster .toast { display: none !important; }
+      .asmof-roster { max-width: none; padding: 0; }
+    }
+  </style>
+</head>
+<body>
+<div class="asmof-roster" id="app-root">
+
+  <div class="calc-header">
+    <h1>ASMOF DiT Roster Checker</h1>
+    <p>Checks a doctor in training roster against the
+      <a href="https://www.health.nsw.gov.au/careers/conditions/Awards/ph-medical-officers.pdf" target="_blank" rel="noopener">Medical Officers Award</a>,
+      <a href="https://www1.health.nsw.gov.au/pds/ActivePDSDocuments/PD2019_027.pdf" target="_blank" rel="noopener">PD2019_027</a>,
+      the <a href="https://www.health.nsw.gov.au/Performance/rostering/Publications/rostering-resource-manual.pdf" target="_blank" rel="noopener">NSW Health Rostering Resource Manual</a>
+      and the SafeWork NSW <a href="https://www.safework.nsw.gov.au/__data/assets/pdf_file/0015/1400028/Managing-fatigue-at-work-COP.pdf" target="_blank" rel="noopener">fatigue</a>
+      and <a href="https://www.safework.nsw.gov.au/__data/assets/pdf_file/0014/1400027/Healthcare-and-social-assistance-industry-COP.pdf" target="_blank" rel="noopener">healthcare</a> codes of practice</p>
+  </div>
+
+  <div class="card">
+    <div class="card-title">How this works</div>
+    <p style="font-size:13.5px;margin:0 0 8px">Enter your roster below (drag shift presets onto days, paste your roster text, or import a calendar or HealthRoster file). The checker surfaces findings in three groups: mandatory standards under the Award and PD2019_027, guidance in the NSW Health Rostering Resource Manual, and fatigue risk indicators under the SafeWork NSW codes of practice. You can also record the hours you actually worked, so breaches created by unrostered overtime are surfaced separately from breaches in the roster as published.</p>
+    <p style="font-size:12.5px;color:var(--text-muted);margin:0">Everything stays on this device: your roster is saved in this browser only and nothing is sent anywhere. Use the export button to move your data between devices, and the clear button to erase it.</p>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Roster period</div>
+    <div class="input-grid">
+      <div class="field">
+        <label for="start-date">Period starts<span class="tip" tabindex="0">?<span class="tipbox">Pick the first day of the roster you want to check, usually a Monday. Rules that span fortnights and calendar months use data outside this window where you have entered it.</span></span></label>
+        <input type="date" id="start-date">
+      </div>
+      <div class="field">
+        <label for="weeks">Length<span class="tip" tabindex="0">?<span class="tipbox">Longer periods let the checker test rules that a single fortnight cannot show, such as one ADO per calendar month and sustained weekly hours. JMO rosters should be published for the duration of a term.</span></span></label>
+        <select id="weeks">
+          <option value="2">2 weeks</option>
+          <option value="4">4 weeks</option>
+          <option value="8">8 weeks</option>
+          <option value="13">13 weeks (term)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="published-date">Roster published on (optional)<span class="tip" tabindex="0">?<span class="tipbox">Clause 6(vii) of the Award requires at least two weeks notice of rosters for ordinary hours. Enter the date the roster was released to check the notice period. Emergent situations are excepted.</span></span></label>
+        <input type="date" id="published-date">
+      </div>
+      <div class="field">
+        <label style="margin-bottom:9px">Actual hours<span class="tip" tabindex="0">?<span class="tipbox">Turn this on to record the hours you actually started and finished, day by day. Every day gets worked time fields plus a separate recall entry, so a call back on top of a shift, or on a day off, can be recorded as its own duty period. Findings based on actual hours are tagged "as worked" and shown separately from breaches in the roster as published. Unrostered overtime should also be claimed: see PD2019_027 section 9.</span></span></label>
+        <label class="switch"><input type="checkbox" id="use-actuals"><span class="track"></span>Record hours actually worked</label>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="import-card">
+    <div class="card-title">Fill your roster</div>
+    <div class="palette" id="palette"></div>
+    <div id="preset-form" style="display:none;margin:10px 0 4px" data-edit="">
+      <div class="input-grid" style="grid-template-columns:2fr 1fr 1fr;align-items:end">
+        <div class="field"><label>Preset name</label><input type="text" id="np-label" placeholder="e.g. Relief long day"></div>
+        <div class="field"><label>Start</label><input type="time" id="np-start" style="width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);font-family:'DM Mono',monospace"></div>
+        <div class="field"><label>Finish</label><input type="time" id="np-finish" style="width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);font-family:'DM Mono',monospace"></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center">
+        <button class="btn sm" id="np-save" type="button">Save preset</button>
+        <button class="btn danger sm" id="np-delete" type="button" style="display:none">Delete preset</button>
+        <button class="btn ghost sm" id="np-cancel" type="button">Cancel</button>
+        <button class="btn ghost sm" id="np-reset" type="button" title="Restore the five built-in presets">Restore defaults</button>
+      </div>
+    </div>
+    <p class="pal-hint">Drag a preset onto a day, or tap it and then tap the days to paint; tap again to put it down. Use the pencil on a preset to change its name or times so it matches your site. Drop an .ics or .xlsx file anywhere on the page to import it.</p>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 0">
+      <button class="btn sm" id="btn-paste" type="button">Paste roster text</button><span class="tip" tabindex="0" style="align-self:center">?<span class="tipbox">Copy your roster from wherever it lives (a roster email, a Teams or WhatsApp message, or text selected from a PDF) and paste it in. The parser reads most formats, shows a preview of what it understood, and nothing is applied until you confirm.</span></span>
+      <button class="btn ghost sm" type="button" onclick="document.getElementById('ics-file').click()">Import calendar (.ics)</button>
+      <button class="btn ghost sm" type="button" onclick="document.getElementById('xlsx-file').click()">HealthRoster .xlsx</button>
+      <button class="btn ghost sm" id="btn-copy-prev" type="button">Copy previous fortnight</button>
+    </div>
+    <input type="file" id="ics-file" accept=".ics,.ical,.ifb,.icalendar" style="display:none">
+    <input type="file" id="xlsx-file" accept=".xlsx,.xls,.csv" style="display:none">
+    <div id="paste-area" style="display:none;margin-top:10px">
+      <div class="note-box"><strong>Sources that work well:</strong> roster emails, Teams or WhatsApp messages with your shifts, text copied from a PDF roster, or just type your shifts in any format. The parser reads formats like "Mon 17/03 0800-1700", "18/3 08:00 to 20:00", "Tue 19 March Night", "Wed 20/03 Day off", "Thu 21/03 Leave" and shift names (Day, Long day, Night, Evening, Early, Twilight). Lines containing "on call" are recorded as on-call days; any times on those lines are treated as the on-call period, not as a shift.</div>
+      <textarea id="paste-text" placeholder="Paste or type your roster here..."></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="btn sm" id="btn-parse" type="button">Parse</button>
+        <button class="btn ghost sm" id="btn-paste-cancel" type="button">Cancel</button>
+      </div>
+    </div>
+    <div id="import-preview" style="display:none;margin-top:12px">
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-faint);margin-bottom:6px">Preview <span id="preview-count"></span></div>
+      <div class="preview-list" id="preview-list"></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="btn sm" id="btn-apply-import" type="button">Apply to roster</button>
+        <button class="btn ghost sm" id="btn-cancel-import" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title" style="margin-bottom:4px">Your roster</div>
+    <p class="card-sub" id="grid-sub">Pick a start date to build the grid.</p>
+    <div id="grid"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Findings</div>
+    <div id="findings"><p style="font-size:13px;color:var(--text-muted);margin:0">Findings will appear here once the roster has working days with times.</p></div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Evidence summary</div>
+    <p class="card-sub">A plain text summary you can copy into an email to your JMO unit, medical workforce, or ASMOF. Name and details are optional and stay on this device.</p>
+    <div class="input-grid" style="margin-bottom:4px">
+      <div class="field"><label for="ev-name">Name (optional)</label><input type="text" id="ev-name" autocomplete="off"></div>
+      <div class="field"><label for="ev-hospital">Hospital / network (optional)</label><input type="text" id="ev-hospital" autocomplete="off"></div>
+      <div class="field"><label for="ev-term">Term / unit (optional)</label><input type="text" id="ev-term" autocomplete="off"></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn sm" id="btn-copy-report" type="button">Copy summary</button>
+      <button class="btn ghost sm" id="btn-download-report" type="button">Download .txt</button>
+    </div>
+    <pre class="report" id="report"></pre>
+  </div>
+
+  <div class="card">
+    <div class="card-title">What this can't see</div>
+    <ul class="src-list">
+      <li>One shift per calendar day. Split or broken shifts cannot be entered; note that clause 6(iv) of the Award prohibits broken or split shifts in any case.</li>
+      <li>Meal breaks are not captured. For hour totals the checker deducts 30 minutes from weekday day shifts of 6 hours or more (clause 10 provides a uniform 30 minute break on day shifts, Monday to Friday, starting at or after 7 am and finishing by 7 pm). Meal breaks on nights, evenings and weekend shifts are counted as time worked, per the separate arrangements for shifts other than day shifts. If your day shift meal breaks are paid or not taken, totals will differ slightly. The 14 hour maximum is applied to the full shift span, since PD2019_027 states it is inclusive of meal breaks and handover.</li>
+      <li>On call is recorded as a day-level marker only. On-call period times, clause 12 allowances and minimum payments are not modelled, and phone contacts taken while on call are not captured, even though sleep broken by calls matters for fatigue. Physical recalls can be recorded: with actual hours turned on, each day takes a worked period plus one recall period, on any day including days off. More than two separate attendances in a single day cannot be itemised.</li>
+      <li>Shift swaps, leave balances and ADO accrual balances are not visible; the ADO per calendar month check only sees what is rostered in the period you entered.</li>
+      <li>The Code of Practice guidance of two consecutive nights of sleep opportunity between shift blocks is approximated as a 48 hour gap after a run of night shifts.</li>
+      <li>Findings are indicative, not determinations. Roster context (emergent changes, agreed variations, part time arrangements) can change the analysis. Contact ASMOF NSW before acting on a finding.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Sources and data</div>
+    <ul class="src-list">
+      <li><a href="https://www.health.nsw.gov.au/careers/conditions/Awards/ph-medical-officers.pdf" target="_blank" rel="noopener">Public Hospital Medical Officers (State) Award 2023</a> (varied 1 July 2024), clauses 6, 8, 9, 10, 11, 12 and 32 (Reasonable Hours).</li>
+      <li><a href="https://www1.health.nsw.gov.au/pds/ActivePDSDocuments/PD2019_027.pdf" target="_blank" rel="noopener">PD2019_027 Employment Arrangements for Medical Officers in the NSW Public Health Service</a>, sections 2 (night shift definition), 4.1.9 (ADOs), 4.1.12 (fatigue prevention standards) and 9 (unrostered overtime).</li>
+      <li><a href="https://www.health.nsw.gov.au/Performance/rostering/Publications/rostering-resource-manual.pdf" target="_blank" rel="noopener">NSW Health Rostering Resource Manual, Rostering Best Practice</a> (May 2025): ADO Management and Roster Vacancy Management (Junior Medical Officers) guidelines. The manual also refers to Fatigue Management in NSW Health Workplaces 2023.</li>
+      <li><a href="https://www.safework.nsw.gov.au/__data/assets/pdf_file/0015/1400028/Managing-fatigue-at-work-COP.pdf" target="_blank" rel="noopener">SafeWork NSW Code of Practice: Managing the risk of fatigue at work</a> (commenced 20 February 2026), Parts 1.2, 3.1 and 5.2.</li>
+      <li><a href="https://www.safework.nsw.gov.au/__data/assets/pdf_file/0014/1400027/Healthcare-and-social-assistance-industry-COP.pdf" target="_blank" rel="noopener">SafeWork NSW Code of Practice: Healthcare and social assistance industry</a> (commenced 20 February 2026), Part 3.2 Fatigue.</li>
+      <li>From 1 July 2026, section 26A of the Work Health and Safety Act 2011 (NSW) makes it a duty to comply with an approved code of practice, or to manage the risk to an equal or higher standard.</li>
+    </ul>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+      <button class="btn ghost sm" id="btn-export" type="button">Export data (.json)</button>
+      <button class="btn ghost sm" type="button" onclick="document.getElementById('json-file').click()">Import data (.json)</button>
+      <input type="file" id="json-file" accept=".json" style="display:none">
+      <button class="btn danger sm" id="btn-clear" type="button">Clear all data</button>
+    </div>
+    <p class="footer-note">ASMOF NSW DiT Roster Checker v1.3 (draft for member review). Clause and section references verified against the source instruments on 2 July 2026. This tool provides general information for ASMOF NSW members, not legal or industrial advice; your roster is saved only in this browser. Public holiday dates cover NSW 2024 to 2027.</p>
+  </div>
+
+  <div class="dropzone-overlay" id="dropzone"><div class="dz-inner">Drop your roster file<small>.ics calendar exports and HealthRoster .xlsx or .csv files</small></div></div>
+  <div class="toast" id="toast"></div>
+</div>
+<script>
+/* ============================================================
+   ENGINE-START  (pure functions; no DOM. Extracted verbatim for
+   the Node.js verification suite: do not reference window or
+   document anywhere between the two extraction markers.)
+   ============================================================ */
+
+var RBC_VERSION = 'v1.3 draft';
+var MEAL_DEDUCT_MIN = 30;      // deducted from shifts >= MEAL_THRESHOLD_MIN for hour totals only
+var MEAL_THRESHOLD_MIN = 360;  // 6 hours
+var MS_H = 3600000;
+
+var NSW_PUBLIC_HOLIDAYS = {
+  '2024-01-01':"New Year's Day",'2024-01-26':"Australia Day",'2024-03-29':"Good Friday",
+  '2024-03-30':"Easter Saturday",'2024-03-31':"Easter Sunday",'2024-04-01':"Easter Monday",
+  '2024-04-25':"Anzac Day",'2024-06-10':"King's Birthday",'2024-10-07':"Labour Day",
+  '2024-12-25':"Christmas Day",'2024-12-26':"Boxing Day",
+  '2025-01-01':"New Year's Day",'2025-01-27':"Australia Day (observed)",'2025-04-18':"Good Friday",
+  '2025-04-19':"Easter Saturday",'2025-04-20':"Easter Sunday",'2025-04-21':"Easter Monday",
+  '2025-04-25':"Anzac Day",'2025-06-09':"King's Birthday",'2025-10-06':"Labour Day",
+  '2025-12-25':"Christmas Day",'2025-12-26':"Boxing Day",
+  '2026-01-01':"New Year's Day",'2026-01-26':"Australia Day",'2026-04-03':"Good Friday",
+  '2026-04-04':"Easter Saturday",'2026-04-05':"Easter Sunday",'2026-04-06':"Easter Monday",
+  '2026-04-25':"Anzac Day",'2026-04-27':"Anzac Day (additional)",'2026-06-08':"King's Birthday",
+  '2026-10-05':"Labour Day",'2026-12-25':"Christmas Day",'2026-12-26':"Boxing Day",'2026-12-28':"Boxing Day (additional)",
+  '2027-01-01':"New Year's Day",'2027-01-26':"Australia Day",'2027-03-26':"Good Friday",
+  '2027-03-27':"Easter Saturday",'2027-03-28':"Easter Sunday",'2027-03-29':"Easter Monday",
+  '2027-04-25':"Anzac Day",'2027-04-26':"Anzac Day (additional)",'2027-06-14':"King's Birthday",
+  '2027-10-04':"Labour Day",'2027-12-25':"Christmas Day",'2027-12-26':"Boxing Day",
+  '2027-12-27':"Christmas Day (additional)",'2027-12-28':"Boxing Day (additional)"
+};
+
+function pad2(n){ return String(n).padStart(2,'0'); }
+function timeToMins(t){ if(!t) return null; var p=t.split(':'); return parseInt(p[0],10)*60+parseInt(p[1],10); }
+function localDateStr(ts){ var d=new Date(ts); return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate()); }
+function addDaysStr(dateStr,n){ var d=new Date(dateStr+'T00:00:00'); d.setDate(d.getDate()+n); return localDateStr(d.getTime()); }
+function dowOf(dateStr){ return new Date(dateStr+'T00:00:00').getDay(); }
+function msOf(dateStr,timeStr){ var d=new Date(dateStr+'T00:00:00'); return d.getTime()+timeToMins(timeStr)*60000; }
+function daysBetween(a,b){ return Math.round((new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/86400000); }
+function spanMins(start,finish){ var s=timeToMins(start), f=timeToMins(finish); if(s==null||f==null) return null; var d=f-s; if(d<=0) d+=1440; return d; }
+function isWeekdayDayShift(dateStr,startStr,finishStr){
+  var s=timeToMins(startStr), f=timeToMins(finishStr);
+  if(s==null||f==null||f<=s) return false;             // overnight (or 24 h) shifts are not day shifts
+  var dw=dowOf(dateStr);
+  if(dw===0||dw===6) return false;                     // cl 10 day-shift meal break applies Monday to Friday
+  return s>=420 && f<=1140;                            // commencing at or after 7 am, finishing no later than 7 pm
+}
+function payMins(span,isDayShift){ return span - ((isDayShift && span>=MEAL_THRESHOLD_MIN) ? MEAL_DEDUCT_MIN : 0); }
+function hrs(mins){ var h=mins/60; return (Math.round(h*10)/10).toFixed(1).replace(/\.0$/,''); }
+function fmtD(dateStr){
+  var d=new Date(dateStr+'T00:00:00');
+  var days=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'], months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return days[d.getDay()]+' '+d.getDate()+' '+months[d.getMonth()];
+}
+function fmtMonth(ym){
+  var months=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  var p=ym.split('-'); return months[parseInt(p[1],10)-1]+' '+p[0];
+}
+function statusOf(roster,dateStr){ var e=roster[dateStr]; return e && e.status ? e.status : null; }
+function isOffLike(st){ return st===null || st==='off' || st==='leave' || st==='ado' || st==='ph'; }
+
+// Overlap (ms) of [msA,msB) with the daily window [hFrom,hTo) hours on every day it spans
+function windowOverlap(msA, msB, hFrom, hTo){
+  var total=0;
+  var day=new Date(msA); day.setHours(0,0,0,0);
+  while(day.getTime() < msB){
+    var wFrom=day.getTime()+hFrom*MS_H, wTo=day.getTime()+hTo*MS_H;
+    var lo=Math.max(msA,wFrom), hi=Math.min(msB,wTo);
+    if(hi>lo) total+=hi-lo;
+    day.setDate(day.getDate()+1);
+  }
+  return total;
+}
+
+// Build the ordered shift list for the context range
+function buildShifts(roster, from, to, useActuals){
+  var out=[];
+  var d=from;
+  while(d<=to){
+    var e=roster[d];
+    if(e && e.status==='working' && e.start && e.finish){
+      var span=spanMins(e.start,e.finish);
+      var rS=msOf(d,e.start), rE=rS+span*60000;
+      var sh={ date:d, s:e.start, f:e.finish, rS:rS, rE:rE, span:span, aS:null, aE:null, aSpan:null };
+      if(useActuals && e.aStart && e.aFinish){
+        var aSpan=spanMins(e.aStart,e.aFinish);
+        sh.aS=msOf(d,e.aStart); sh.aE=sh.aS+aSpan*60000; sh.aSpan=aSpan;
+      }
+      sh.nightPD = windowOverlap(sh.rS, sh.rE, 0, 7) > 0;       // PD2019_027 s2: night shift includes hours between midnight and 7 am
+      sh.finishDate = localDateStr(sh.rE - 60000);               // calendar day the shift finishes (shift ending 00:00 belongs to prior day)
+      sh.nightCOP = (sh.finishDate !== sh.date) || (timeToMins(e.start) < 240); // successive-nights counting: overnight, or starting before 4 am
+      sh.dayShift = isWeekdayDayShift(d, e.start, e.finish);     // cl 10 meal deduction applies only to these
+      sh.aDayShift = (sh.aS!==null) ? isWeekdayDayShift(d, e.aStart, e.aFinish) : sh.dayShift;
+      out.push(sh);
+    }
+    d=addDaysStr(d,1);
+  }
+  out.sort(function(a,b){ return a.rS-b.rS; });
+  return out;
+}
+
+// Consecutive-day streaks of a predicate over statuses, within [from,to]
+function findStreaks(roster, from, to, pred){
+  var streaks=[], cur=null, d=from;
+  while(d<=to){
+    if(pred(statusOf(roster,d), d)){
+      if(!cur) cur={start:d,end:d,len:1}; else { cur.end=d; cur.len++; }
+    } else if(cur){ streaks.push(cur); cur=null; }
+    d=addDaysStr(d,1);
+  }
+  if(cur) streaks.push(cur);
+  return streaks;
+}
+
+// One duty interval per day, as worked: actual times where recorded (any status,
+// so recalls on days off are included), otherwise the rostered shift.
+function buildWorkedTimeline(roster, from, to, rosteredShifts){
+  var byDate={};
+  rosteredShifts.forEach(function(s){ byDate[s.date]=s; });
+  var out=[], d=from;
+  while(d<=to){
+    var e=roster[d], rs=byDate[d]||null;
+    if(e && e.aStart && e.aFinish){
+      var span=spanMins(e.aStart,e.aFinish);
+      var s0=msOf(d,e.aStart);
+      out.push({date:d, s:s0, e:s0+span*60000, span:span, rs:rs, workedOnly:!rs, hasActuals:true,
+                pure:!!(rs && e.aStart===rs.s && e.aFinish===rs.f),
+                dayShift:isWeekdayDayShift(d,e.aStart,e.aFinish)});
+    } else if(rs){
+      out.push({date:d, s:rs.rS, e:rs.rE, span:rs.span, rs:rs, workedOnly:false, hasActuals:false, pure:true, dayShift:rs.dayShift});
+    }
+    if(e && e.rcStart && e.rcFinish){
+      var rspan=spanMins(e.rcStart,e.rcFinish);
+      var r0=msOf(d,e.rcStart);
+      out.push({date:d, s:r0, e:r0+rspan*60000, span:rspan, rs:null, workedOnly:true, hasActuals:true, pure:false, isRecall:true,
+                dayShift:isWeekdayDayShift(d,e.rcStart,e.rcFinish)});
+    }
+    d=addDaysStr(d,1);
+  }
+  out.sort(function(a,b){ return a.s-b.s; });
+  return out;
+}
+
+function analyseRoster(roster, opts){
+  var wStart=opts.startDate;
+  var weeks=opts.weeks||2;
+  var wEnd=addDaysStr(wStart, weeks*7-1);
+  var useActuals=!!opts.useActuals;
+  var ctxFrom=addDaysStr(wStart,-35), ctxTo=addDaysStr(wEnd,7);
+  var shifts=buildShifts(roster, ctxFrom, ctxTo, useActuals);
+  var F=[];
+  function inWin(d){ return d>=wStart && d<=wEnd; }
+  function add(tier,sev,basis,dates,msg,cite){ F.push({tier:tier,sev:sev,basis:basis,dates:dates,msg:msg,cite:cite}); }
+
+  var winShifts=shifts.filter(function(s){ return inWin(s.date); });
+
+  // ── Mandatory: per-shift rules ─────────────────────────────
+  var over10=[];
+  winShifts.forEach(function(sh){
+    if(sh.span>840){
+      add('mandatory','breach','rostered',[sh.date], fmtD(sh.date)+': '+hrs(sh.span)+' h rostered shift exceeds the 14 h maximum for rostered shift periods (inclusive of meal breaks and handover).','PD2019_027 s4.1.12; Rostering Resource Manual, Roster Vacancy Management (JMOs)');
+    }
+    if(sh.span<240){
+      add('mandatory','breach','rostered',[sh.date], fmtD(sh.date)+': '+hrs(sh.span)+' h shift; no shift shall be less than four hours in length.','Award cl 6(iii)');
+    }
+    if(payMins(sh.span, sh.dayShift)>600) over10.push(sh);
+  });
+  if(over10.length===1){
+    var o1=over10[0];
+    add('mandatory','info','rostered',[o1.date], fmtD(o1.date)+': rostered span of '+hrs(o1.span)+' h means time worked beyond 10 h in the shift is paid as if it were overtime. Check your payslip for these hours.','Award cl 6(v)');
+  } else if(over10.length>1){
+    add('mandatory','info','rostered',over10.map(function(s){return s.date;}), over10.length+' shifts ('+over10.map(function(s){return fmtD(s.date);}).join(', ')+') have rostered spans over 10 h. Time worked beyond 10 h in any one shift is paid as if it were overtime; check your payslips for these hours.','Award cl 6(v)');
+  }
+
+  // ── Breaks between consecutive shifts ──────────────────────
+  for(var i=0;i<shifts.length-1;i++){
+    var cur=shifts[i], nxt=shifts[i+1];
+    if(!inWin(cur.date) && !inWin(nxt.date)) continue;
+    var pair=[cur.date,nxt.date];
+    var gapH=(nxt.rS-cur.rE)/MS_H;
+    if(gapH<0){
+      add('mandatory','advisory','rostered',pair, fmtD(cur.date)+' and '+fmtD(nxt.date)+': entered shifts overlap. Check the start and finish times.','Data check');
+    } else if(gapH<10){
+      add('mandatory','breach','rostered',pair, fmtD(cur.date)+' to '+fmtD(nxt.date)+': only '+hrs(gapH*60)+' h between rostered shifts. Rosters must be arranged to provide a break of at least 10 h after rostered shift periods.','PD2019_027 s4.1.12; Rostering Resource Manual, Roster Vacancy Management (JMOs)');
+    } else if(gapH<12){
+      add('whs','risk','rostered',pair, fmtD(cur.date)+' to '+fmtD(nxt.date)+': '+hrs(gapH*60)+' h between shifts. The fatigue code lists less than 12 h between shifts as a hazard and recommends at least 12 h.','Fatigue COP Parts 3.1 and 5.2');
+    }
+  }
+
+  // ── As worked: duty timeline including recalls ─────────────
+  var workedTL = useActuals ? buildWorkedTimeline(roster, ctxFrom, ctxTo, shifts) : [];
+  workedTL.forEach(function(t){
+    if(!inWin(t.date) || t.pure) return;
+    if(t.span>840 && !(t.rs && t.rs.span>840)){
+      add('mandatory','breach','worked',[t.date], fmtD(t.date)+': as worked, '+(t.workedOnly?'unrostered duty':'this shift')+' ran '+hrs(t.span)+' h, beyond the 14 h standard rosters must be designed to meet.','PD2019_027 s4.1.12; Fatigue COP Part 3.1');
+    }
+  });
+  for(var wi=0; wi<workedTL.length-1; wi++){
+    var wc=workedTL[wi], wn=workedTL[wi+1];
+    if(!inWin(wc.date) && !inWin(wn.date)) continue;
+    if(wc.pure && wn.pure) continue;                 // identical to the rostered picture: covered above
+    var wg=(wn.s-wc.e)/MS_H;
+    if(wg<0){
+      add('mandatory','advisory','worked',[wc.date,wn.date], fmtD(wc.date)+' and '+fmtD(wn.date)+': entered duty periods overlap. Check the worked and recall times.','Data check');
+      continue;
+    }
+    if(wg<10){
+      add('mandatory','breach','worked',[wc.date,wn.date], fmtD(wc.date)+' to '+fmtD(wn.date)+': as worked, the break between duty periods was only '+hrs(wg*60)+' h against the 10 h rostering standard. Unrostered hours should be claimed (PD2019_027 s9); raise the pattern with your JMO unit.','PD2019_027 s4.1.12');
+    } else if(wg<12){
+      if(wc.rs && wn.rs && (wn.rs.rS-wc.rs.rE)/MS_H<12) continue;   // already flagged on the rostered basis
+      add('whs','risk','worked',[wc.date,wn.date], fmtD(wc.date)+' to '+fmtD(wn.date)+': as worked, the break between duty periods shrank to '+hrs(wg*60)+' h, under the 12 h the fatigue code recommends.','Fatigue COP Parts 3.1 and 5.2');
+    }
+  }
+
+  // ── ADO on the day a night shift finishes ──────────────────
+  shifts.forEach(function(sh){
+    if(!sh.nightPD) return;
+    var fd=sh.finishDate;
+    if(statusOf(roster,fd)==='ado' && (inWin(fd)||inWin(sh.date))){
+      add('mandatory','breach','rostered',[fd], 'ADO on '+fmtD(fd)+' falls on the calendar day a night shift finishes (night shift of '+fmtD(sh.date)+'). ADOs must not be rostered on that day.','PD2019_027 s4.1.9; Rostering Resource Manual, ADO Management');
+    }
+  });
+
+  // ── Fortnight blocks: 80 ordinary hours and days off ───────
+  var b=wStart;
+  while(addDaysStr(b,13)<=wEnd){
+    var bEnd=addDaysStr(b,13);
+    var blockMins=0, offDays=0, w1Off=0, w2Off=0;
+    for(var k=0;k<14;k++){
+      var dk=addDaysStr(b,k);
+      var st=statusOf(roster,dk);
+      if(isOffLike(st)){ offDays++; if(k<7) w1Off++; else w2Off++; }
+    }
+    shifts.forEach(function(s){ if(s.date>=b && s.date<=bEnd) blockMins+=payMins(s.span, s.dayShift); });
+    var bh=blockMins/60;
+    if(bh>80.01){
+      add('mandatory','advisory','rostered',[b,bEnd], 'Fortnight '+fmtD(b)+' to '+fmtD(bEnd)+': about '+hrs(blockMins)+' h rostered against the 80 ordinary hours the fortnight is built on (30 min meal deduction applied to weekday day shifts of 6 h or more). Hours above 80 are not automatically overtime, but sustained rostering above 80 h is worth querying.','Award cl 6(i)');
+    }
+    if(offDays<4){
+      add('mandatory','breach','rostered',[b,bEnd], 'Fortnight '+fmtD(b)+' to '+fmtD(bEnd)+': only '+offDays+' day'+(offDays===1?'':'s')+' free from ordinary duty. Officers shall be free for not less than 2 days each week or, where not practicable, 4 days each fortnight.','Award cl 6(ii)');
+    } else if(w1Off<2 || w2Off<2){
+      var wkLabel = w1Off<2 ? fmtD(b) : fmtD(addDaysStr(b,7));
+      var wkOff = w1Off<2 ? w1Off : w2Off;
+      add('mandatory','info','rostered',[b,bEnd], 'Week starting '+wkLabel+': only '+wkOff+' day'+(wkOff===1?'':'s')+' off. The fortnight total of 4 is met, but officers are to be free from duty for at least 2 days each week where practicable.','Award cl 6(ii)');
+    }
+    b=addDaysStr(b,14);
+  }
+
+  // ── One ADO per calendar month (months fully inside window) ─
+  var mCursor=new Date(wStart+'T00:00:00'); mCursor.setDate(1);
+  while(true){
+    var mFirst=localDateStr(mCursor.getTime());
+    var mLastD=new Date(mCursor.getTime()); mLastD.setMonth(mLastD.getMonth()+1); mLastD.setDate(0);
+    var mLast=localDateStr(mLastD.getTime());
+    if(mFirst>wEnd) break;
+    if(mFirst>=wStart && mLast<=wEnd){
+      var adoCount=0, dd=mFirst;
+      while(dd<=mLast){ if(statusOf(roster,dd)==='ado') adoCount++; dd=addDaysStr(dd,1); }
+      if(adoCount===0){
+        add('mandatory','advisory','rostered',[mFirst,mLast], 'No ADO rostered in '+fmtMonth(mFirst.slice(0,7))+'. The entitlement is one additional roster leave day per calendar month; it may accumulate to a maximum of three, so check this against your balance.','Award cl 6(i); Rostering Resource Manual, ADO Management');
+      }
+    }
+    mCursor.setMonth(mCursor.getMonth()+1);
+  }
+
+  // ── Roster notice ──────────────────────────────────────────
+  if(opts.publishedDate){
+    var notice=daysBetween(opts.publishedDate, wStart);
+    if(notice<14){
+      add('mandatory','breach','rostered',[wStart], 'Roster published '+fmtD(opts.publishedDate)+' gives '+notice+' day'+(notice===1?'':'s')+' notice before the period starts. Officers shall be given at least two weeks notice of rosters for ordinary hours (the employer may change rosters without notice in an emergent situation).','Award cl 6(vii)');
+    }
+  }
+
+  // ── Consecutive working days (handbook > 10; COP > 5) ──────
+  findStreaks(roster, ctxFrom, ctxTo, function(st){ return st==='working'; }).forEach(function(sk){
+    if(sk.end<wStart || sk.start>wEnd) return;
+    if(sk.len>10){
+      add('handbook','breach','rostered',[sk.start,sk.end], sk.len+' consecutive rostered working days ('+fmtD(sk.start)+' to '+fmtD(sk.end)+'). The Rostering Resource Manual instructs that staff are not rostered more than 10 days in a row; the fatigue code recommends no more than 5.','Rostering Resource Manual, Roster Vacancy Management (JMOs); Fatigue COP Part 5.2');
+    } else if(sk.len>5){
+      add('whs','risk','rostered',[sk.start,sk.end], sk.len+' consecutive working days ('+fmtD(sk.start)+' to '+fmtD(sk.end)+'). The fatigue code recommends no more than 5 days in a row and at least one full day off per week.','Fatigue COP Parts 3.1 and 5.2');
+    }
+  });
+
+  // ── ADO placement (handbook) ───────────────────────────────
+  var adoWeekend=[], adoIsolated=[];
+  var d2=wStart;
+  while(d2<=wEnd){
+    if(statusOf(roster,d2)==='ado'){
+      var dw=dowOf(d2);
+      if(dw===0||dw===6||NSW_PUBLIC_HOLIDAYS[d2]) adoWeekend.push(d2);
+      if(statusOf(roster,addDaysStr(d2,-1))==='working' && statusOf(roster,addDaysStr(d2,1))==='working') adoIsolated.push(d2);
+    }
+    d2=addDaysStr(d2,1);
+  }
+  if(adoWeekend.length){
+    add('handbook','advisory','rostered',adoWeekend, 'ADO on '+adoWeekend.map(fmtD).join(', ')+' falls on a weekend or public holiday. The manual provides that ADOs cannot be rostered on weekends or public holidays (a nursing exception does not apply to medical officers).','Rostering Resource Manual, ADO Management');
+  }
+  if(adoIsolated.length){
+    add('handbook','info','rostered',adoIsolated, 'ADO'+(adoIsolated.length>1?'s':'')+' on '+adoIsolated.map(fmtD).join(', ')+' sit'+(adoIsolated.length>1?'':'s')+' alone between working days. Where practicable, ADOs should be rostered consecutively with other rostered days off.','Rostering Resource Manual, ADO Management');
+  }
+
+  // ── Rostered on call (day-level marker) ────────────────────
+  var onCallDays=[], onCallOff=0;
+  var dOC=wStart;
+  while(dOC<=wEnd){
+    var eOC=roster[dOC];
+    if(eOC && eOC.onCall){ onCallDays.push(dOC); if(isOffLike(statusOf(roster,dOC))) onCallOff++; }
+    dOC=addDaysStr(dOC,1);
+  }
+  if(onCallDays.length){
+    add('whs','info','rostered',onCallDays, onCallDays.length+' day'+(onCallDays.length>1?'s':'')+' rostered on call'+(onCallOff?' ('+onCallOff+' of them on days otherwise free from duty)':'')+'. On-call work in addition to regular shifts is a listed fatigue hazard; breaks between periods of work should be complete breaks from all work, and sleep broken by calls is often not recovered.','Fatigue COP Parts 1.3, 3.1 and 5.2');
+  }
+
+  // ── Successive nights and recovery after nights (COP) ──────
+  var nightDates={};
+  shifts.forEach(function(s){ if(s.nightCOP) nightDates[s.date]=true; });
+  findStreaks(roster, ctxFrom, ctxTo, function(st,d){ return st==='working' && nightDates[d]; }).forEach(function(sk){
+    if(sk.end<wStart || sk.start>wEnd) return;
+    if(sk.len>3){
+      add('whs','risk','rostered',[sk.start,sk.end], sk.len+' successive night shifts ('+fmtD(sk.start)+' to '+fmtD(sk.end)+'). The fatigue code recommends no more than three successive night shifts.','Fatigue COP Parts 3.1 and 5.2');
+    }
+    if(sk.len>=2){
+      var lastNight=null;
+      shifts.forEach(function(s){ if(s.date===sk.end) lastNight=s; });
+      if(lastNight){
+        var nIdx=shifts.indexOf(lastNight);
+        var nextShift=nIdx>=0?shifts[nIdx+1]:null;
+        if(nextShift){
+          var recovH=((nextShift.aS||nextShift.rS)-(lastNight.aE||lastNight.rE))/MS_H;
+          if(recovH<48){
+            add('whs','risk','rostered',[sk.end,nextShift.date], 'After '+sk.len+' successive nights ending '+fmtD(sk.end)+', the next shift starts about '+hrs(recovH*60)+' h later. The fatigue code recommends at least two consecutive nights of sleep opportunity between shift blocks (approximated here as 48 h).','Fatigue COP Parts 3.1 and 5.2');
+          }
+        }
+      }
+    }
+  });
+
+  // ── Circadian flags (COP) ──────────────────────────────────
+  var earlyStarts=[], lateEnds=[], nightCount=0;
+  winShifts.forEach(function(s){
+    if(s.nightCOP){ nightCount++; return; }
+    if(timeToMins(s.s)<360) earlyStarts.push(s.date);
+    var fMins=timeToMins(s.f);
+    if(fMins>1320 && fMins>timeToMins(s.s)) lateEnds.push(s.date);
+  });
+  if(earlyStarts.length){
+    add('whs','info','rostered',earlyStarts, earlyStarts.length+' shift'+(earlyStarts.length>1?'s':'')+' ('+earlyStarts.map(fmtD).join(', ')+') start'+(earlyStarts.length>1?'':'s')+' before 6 am. Where reasonably practicable, work should not commence before 6 am.','Fatigue COP Part 5.2');
+  }
+  if(lateEnds.length){
+    add('whs','info','rostered',lateEnds, lateEnds.length+' shift'+(lateEnds.length>1?'s':'')+' ('+lateEnds.map(fmtD).join(', ')+') end'+(lateEnds.length>1?'':'s')+' after 10 pm. Where reasonably practicable, work should end no later than 10 pm.','Fatigue COP Part 5.2');
+  }
+  if(nightCount>0){
+    add('whs','info','rostered',[], nightCount+' shift'+(nightCount>1?'s':'')+' in this period '+(nightCount>1?'are':'is an')+' overnight or night shift'+(nightCount>1?'s':'')+'; work between 2 am and 6 am carries the highest fatigue risk.','Fatigue COP Parts 3.1 and 5.2');
+  }
+
+  // ── Weekly hours (COP Part 1.2) ────────────────────────────
+  var weeklyRost=[], weeklyWorked=[];
+  for(var w=0;w<weeks;w++){
+    var ws=addDaysStr(wStart,w*7), we=addDaysStr(ws,6);
+    var rm=0, wm=0;
+    shifts.forEach(function(s){ if(s.date>=ws && s.date<=we) rm+=payMins(s.span, s.dayShift); });
+    if(useActuals){ workedTL.forEach(function(t){ if(t.date>=ws && t.date<=we) wm+=payMins(t.span, t.dayShift); }); } else { wm=rm; }
+    weeklyRost.push({start:ws,mins:rm}); weeklyWorked.push({start:ws,mins:wm});
+    if(rm/60>=55){
+      add('whs','risk','rostered',[ws,we], 'Week starting '+fmtD(ws)+': about '+hrs(rm)+' h rostered. The WHO and ILO have found working 55 or more hours per week is a serious health hazard, associated with a 35 percent higher risk of stroke.','Fatigue COP Part 1.2');
+    } else if(useActuals && wm/60>=55){
+      add('whs','risk','worked',[ws,we], 'Week starting '+fmtD(ws)+': about '+hrs(wm)+' h as worked. The WHO and ILO have found working 55 or more hours per week is a serious health hazard.','Fatigue COP Part 1.2');
+    }
+  }
+  if(weeks>=4){
+    var avgR=weeklyRost.reduce(function(a,x){return a+x.mins;},0)/weeks/60;
+    var avgW=weeklyWorked.reduce(function(a,x){return a+x.mins;},0)/weeks/60;
+    if(avgR>39){
+      add('whs','info','rostered',[wStart,wEnd], 'Average of about '+hrs(avgR*60)+' h rostered per week across the period. Australian research links working beyond 39 h per week over a prolonged period to a decline in mental and physical health.','Fatigue COP Part 1.2');
+    } else if(useActuals && avgW>39){
+      add('whs','info','worked',[wStart,wEnd], 'Average of about '+hrs(avgW*60)+' h as worked per week across the period, beyond the 39 h per week that Australian research links to declining mental and physical health over a prolonged period.','Fatigue COP Part 1.2');
+    }
+  }
+
+  // ── Frequent unplanned overtime (worked basis) ─────────────
+  if(useActuals){
+    var extended=0, recorded=0, extraMins=0;
+    workedTL.forEach(function(t){
+      if(!inWin(t.date) || !t.hasActuals) return;
+      recorded++;
+      if(t.workedOnly){ extended++; extraMins+=t.span; }
+      else if(t.rs && t.e > t.rs.rE + 15*60000){ extended++; extraMins+=(t.e-t.rs.rE)/60000; }
+    });
+    if(extended>=3 && recorded>0 && extended/recorded>=0.25){
+      add('whs','info','worked',[], extended+' of '+recorded+' recorded duty periods ran past the rostered finish or were unrostered attendances (about '+hrs(extraMins)+' h in total). Frequent unplanned overtime and recalls in addition to regular shifts are listed fatigue hazards; these hours should also be claimed and paid.','Fatigue COP Part 3.1; PD2019_027 s9');
+    }
+  }
+
+  // ── Stats ──────────────────────────────────────────────────
+  var totRost=0, totWorked=0, workingDays=0;
+  winShifts.forEach(function(s){ totRost+=payMins(s.span, s.dayShift); workingDays++; });
+  if(useActuals){ workedTL.forEach(function(t){ if(inWin(t.date)) totWorked+=payMins(t.span, t.dayShift); }); } else { totWorked=totRost; }
+  var sevRank={breach:0,risk:1,advisory:1,info:2};
+  var tierRank={mandatory:0,handbook:1,whs:2};
+  F.sort(function(a,b){
+    if(tierRank[a.tier]!==tierRank[b.tier]) return tierRank[a.tier]-tierRank[b.tier];
+    if(sevRank[a.sev]!==sevRank[b.sev]) return sevRank[a.sev]-sevRank[b.sev];
+    return (a.dates[0]||'').localeCompare(b.dates[0]||'');
+  });
+  var counts={mandatory:{breach:0,other:0},handbook:{breach:0,other:0},whs:{breach:0,other:0}};
+  F.forEach(function(f){ if(f.sev==='breach') counts[f.tier].breach++; else counts[f.tier].other++; });
+
+  return {
+    findings:F,
+    stats:{
+      windowStart:wStart, windowEnd:wEnd, weeks:weeks,
+      workingDays:workingDays,
+      onCallDays:onCallDays.length, onCallOffDays:onCallOff,
+      totalRosteredH:Math.round(totRost/6)/10,
+      totalWorkedH:Math.round(totWorked/6)/10,
+      weeklyRost:weeklyRost.map(function(x){return {start:x.start,h:Math.round(x.mins/6)/10};}),
+      counts:counts,
+      useActuals:useActuals
+    }
+  };
+}
+
+// ── Evidence summary text ────────────────────────────────────
+function buildEvidenceReport(result, meta){
+  var s=result.stats, L=[];
+  var tierTitles={
+    mandatory:'1. AWARD AND NSW HEALTH POLICY DIRECTIVES (Public Hospital Medical Officers (State) Award 2023; PD2019_027)',
+    handbook:'2. NSW HEALTH ROSTERING RESOURCE MANUAL, ROSTERING BEST PRACTICE (MAY 2025)',
+    whs:'3. SAFEWORK NSW CODES OF PRACTICE (FATIGUE)'
+  };
+  L.push('ROSTER COMPLIANCE AND FATIGUE RISK REVIEW');
+  L.push('Prepared with the ASMOF NSW DiT Roster Checker '+RBC_VERSION);
+  L.push('='.repeat(58));
+  if(meta.name) L.push('Name:      '+meta.name);
+  if(meta.hospital) L.push('Hospital:  '+meta.hospital);
+  if(meta.term) L.push('Term/unit: '+meta.term);
+  L.push('Period:    '+fmtD(s.windowStart)+' to '+fmtD(s.windowEnd)+' ('+s.weeks+' weeks)');
+  L.push('Generated: '+fmtD(localDateStr(Date.now())));
+  L.push('Basis:     rostered hours'+(s.useActuals?' plus actual hours where recorded (findings tagged "as worked")':''));
+  L.push('');
+  L.push('Rostered working days: '+s.workingDays+'   Rostered hours: '+s.totalRosteredH+' h ('+(Math.round(s.totalRosteredH/s.weeks*10)/10)+' h/week average)');
+  if(s.onCallDays) L.push('Days rostered on call: '+s.onCallDays+(s.onCallOffDays?' ('+s.onCallOffDays+' on days otherwise free from duty)':'')+'. On-call is recorded day-level; phone contacts while on call are not captured.');
+  if(s.useActuals && s.totalWorkedH!==s.totalRosteredH) L.push('Hours as worked (where recorded): '+s.totalWorkedH+' h');
+  L.push('Hour totals deduct a 30 minute meal break from weekday day shifts of 6 h or more (Award cl 10); meal breaks on other shifts are counted as time worked. The 14 h shift maximum is applied to the full shift span per PD2019_027.');
+  L.push('');
+  L.push('CHECKS APPLIED');
+  L.push('-'.repeat(58));
+  [
+    'Award/PD: rostered shift periods not more than 14 h, inclusive of meal breaks and handover (PD2019_027 s4.1.12; restated in the Rostering Resource Manual)',
+    'Award/PD: break of at least 10 h after rostered shift periods (PD2019_027 s4.1.12; restated in the Rostering Resource Manual)',
+    'Award/PD: no shift under 4 h; note broken or split shifts are prohibited and cannot be entered (Award cl 6(iii), 6(iv))',
+    'Award/PD: time beyond 10 h in any one shift paid as overtime, noted for payslip checking (Award cl 6(v))',
+    'Award/PD: fortnight rostered hours compared with the 80 ordinary hours, indicative (Award cl 6(i))',
+    'Award/PD: 2 days free from ordinary duty each week or, where not practicable, 4 each fortnight (Award cl 6(ii))',
+    'Award/PD: one ADO per calendar month, for calendar months fully inside the period (Award cl 6(i))',
+    'Award/PD: no ADO on the calendar day a night shift finishes (PD2019_027 s4.1.9)',
+    'Award/PD: at least two weeks roster notice, where a publication date is entered (Award cl 6(vii))',
+    'Manual: not more than 10 rostered days in a row (Rostering Resource Manual, Roster Vacancy Management, JMOs)',
+    'Manual: ADOs not on weekends or public holidays, and placed next to other days off where practicable (Rostering Resource Manual, ADO Management)',
+    'COPs: days rostered on call recorded and noted as a fatigue hazard when added to shifts or placed on days off; day-level only, phone contacts not captured (Fatigue COP Parts 1.3, 3.1, 5.2)',
+    'COPs: at least 12 h between shifts; no more than 5 consecutive working days and a full day off each week; no more than 3 successive nights; two nights of sleep opportunity after night blocks (48 h proxy); work between 6 am and 10 pm where practicable; weekly hours against the 39 h and 55 h research thresholds; frequent unplanned overtime and unrostered recalls where actual hours are recorded (Fatigue COP Parts 1.2, 3.1, 5.2)'
+  ].forEach(function(c){ L.push('- '+c); });
+  L.push('');
+  ['mandatory','handbook','whs'].forEach(function(tier){
+    L.push(tierTitles[tier]);
+    L.push('-'.repeat(58));
+    var rows=result.findings.filter(function(f){return f.tier===tier;});
+    if(!rows.length){ L.push('No findings identified in the entered roster.'); }
+    rows.forEach(function(f){
+      var tag = f.sev==='breach' ? 'BREACH' : (f.sev==='info' ? 'NOTE' : 'FLAG');
+      var basis = f.basis==='worked' ? ' [as worked]' : '';
+      L.push('['+tag+']'+basis+' '+f.msg+' ('+f.cite+')');
+    });
+    if(tier==='whs'){
+      L.push('The Healthcare and social assistance industry Code of Practice, Part 3.2 (Fatigue), applies these duties to hospitals specifically. From 1 July 2026, s26A of the Work Health and Safety Act 2011 (NSW) makes it a duty to comply with an approved code of practice, or to manage the risk to an equal or higher standard.');
+    }
+    L.push('');
+  });
+  L.push('SOURCES');
+  L.push('-'.repeat(58));
+  L.push('Public Hospital Medical Officers (State) Award 2023 (varied 1 Jul 2024), cl 6, 8, 9, 10, 11, 12, 32.');
+  L.push('PD2019_027 Employment Arrangements for Medical Officers in the NSW Public Health Service, ss 2, 4.1.9, 4.1.12, 9.');
+  L.push('NSW Health Rostering Resource Manual, Rostering Best Practice (May 2025): ADO Management; Roster Vacancy Management (JMOs).');
+  L.push('SafeWork NSW Code of Practice: Managing the risk of fatigue at work (commenced 20 Feb 2026), Parts 1.2, 3.1, 5.2.');
+  L.push('SafeWork NSW Code of Practice: Healthcare and social assistance industry (commenced 20 Feb 2026), Part 3.2.');
+  L.push('');
+  L.push('This summary is generated from roster data entered by the member and is indicative only. It is not legal or industrial advice. Contact ASMOF NSW before acting on a finding.');
+  return L.join('\n');
+}
+
+/* ============================================================
+   ENGINE-END
+   ============================================================ */
+/* ============================================================
+   APP LAYER (DOM, state, imports). Parsers adapted from
+   ASMOF Smart Hours v1.0.4.
+   ============================================================ */
+
+var LS_KEY='asmof_rbc_v1';
+var state={ startDate:null, weeks:2, publishedDate:null, useActuals:false, name:'', hospital:'', term:'', roster:{}, presets:null };
+var _pendingImport=[];
+var _armed=null;           // armed palette payload for tap-to-paint
+var _lastResult=null;
+var _analyseTimer=null;
+var _dragDepth=0;
+
+var DEFAULT_PRESETS=[
+  {label:'Day', start:'08:00', finish:'16:30'},
+  {label:'Long day', start:'08:00', finish:'22:00'},
+  {label:'Evening', start:'14:00', finish:'22:30'},
+  {label:'Night', start:'21:30', finish:'08:30'},
+  {label:'Early', start:'07:00', finish:'15:30'}
+];
+var STATUS_CHIPS=[
+  {label:'Day off', kind:'status', status:'off'},
+  {label:'Leave', kind:'status', status:'leave'},
+  {label:'ADO', kind:'status', status:'ado'},
+  {label:'On call', kind:'oncall'},
+  {label:'Clear', kind:'status', status:'clear'}
+];
+function clonePresets(list){ return list.map(function(p){ return {label:p.label,start:p.start,finish:p.finish}; }); }
+function migratePresets(){
+  if(!Array.isArray(state.presets) || !state.presets.length){
+    state.presets=clonePresets(DEFAULT_PRESETS).concat(Array.isArray(state.customPresets)?state.customPresets:[]);
+  }
+  delete state.customPresets;
+}
+
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function showToast(msg){
+  var t=document.getElementById('toast');
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(t._h); t._h=setTimeout(function(){ t.classList.remove('show'); },2600);
+}
+
+// ── State ────────────────────────────────────────────────────
+function saveState(){
+  try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+  catch(e){ showToast('Could not save to this browser (storage blocked?)'); }
+}
+function loadState(){
+  try{
+    var raw=localStorage.getItem(LS_KEY);
+    if(raw){ var s=JSON.parse(raw); if(s && typeof s==='object'){ Object.assign(state,s); state.roster=state.roster||{}; } }
+  }catch(e){}
+}
+function currentMonday(){
+  var d=new Date(); d.setHours(0,0,0,0);
+  d.setDate(d.getDate() - ((d.getDay()+6)%7));
+  return localDateStr(d.getTime());
+}
+function windowEndStr(){ return addDaysStr(state.startDate, state.weeks*7-1); }
+
+// ── Roster entry helpers ─────────────────────────────────────
+function entryFor(d){ if(!state.roster[d]) state.roster[d]={status:null,start:null,finish:null,aStart:null,aFinish:null}; return state.roster[d]; }
+function applyPayload(dateStr,payload){
+  if(payload.kind==='shift'){
+    var e=entryFor(dateStr); e.status='working'; e.start=payload.start; e.finish=payload.finish;
+  } else if(payload.kind==='oncall'){
+    entryFor(dateStr).onCall=true;
+  } else if(payload.kind==='status'){
+    if(payload.status==='clear'){ delete state.roster[dateStr]; }
+    else { var e2=entryFor(dateStr); e2.status=payload.status; }
+  }
+  saveState();
+  refreshDayRow(dateStr);
+  scheduleAnalyse();
+}
+
+// ── Palette ──────────────────────────────────────────────────
+function renderPalette(){
+  var pal=document.getElementById('palette');
+  var html='';
+  state.presets.forEach(function(p,idx){
+    var payload=JSON.stringify({kind:'shift',start:p.start,finish:p.finish});
+    html+='<div class="pal-chip" draggable="true" style="padding-right:22px" data-payload=\''+esc(payload)+'\' role="button" tabindex="0" title="Drag onto a day, or tap then tap days">'
+      +'<span class="pal-edit" data-edit="'+idx+'" title="Edit this preset">&#9998;</span>'
+      +'<strong>'+esc(p.label)+'</strong>'
+      +'<span class="t">'+p.start+'-'+p.finish+'</span></div>';
+  });
+  STATUS_CHIPS.forEach(function(c){
+    var payload=JSON.stringify(c.kind==='oncall'?{kind:'oncall'}:{kind:'status',status:c.status});
+    html+='<div class="pal-chip status-chip" draggable="true" data-payload=\''+esc(payload)+'\' role="button" tabindex="0"><strong>'+c.label+'</strong></div>';
+  });
+  html+='<div class="pal-chip add-chip" id="pal-add" role="button" tabindex="0" title="Create a new preset"><strong>+ New preset</strong></div>';
+  pal.innerHTML=html;
+}
+function openPresetForm(idx){
+  var f=document.getElementById('preset-form');
+  f.style.display='block';
+  f.dataset.edit = (idx===null||idx===undefined)?'':String(idx);
+  var p = f.dataset.edit===''?{label:'',start:'',finish:''}:state.presets[idx];
+  document.getElementById('np-label').value=p.label;
+  document.getElementById('np-start').value=p.start;
+  document.getElementById('np-finish').value=p.finish;
+  document.getElementById('np-delete').style.display = f.dataset.edit===''?'none':'inline-flex';
+  document.getElementById('np-label').focus();
+}
+function closePresetForm(){ document.getElementById('preset-form').style.display='none'; }
+function disarm(){
+  _armed=null;
+  document.querySelectorAll('.pal-chip.armed').forEach(function(el){ el.classList.remove('armed'); });
+}
+function wirePalette(){
+  var pal=document.getElementById('palette');
+  pal.addEventListener('click', function(ev){
+    var edit=ev.target.closest('.pal-edit');
+    if(edit){ ev.stopPropagation(); disarm(); openPresetForm(parseInt(edit.dataset.edit,10)); return; }
+    if(ev.target.closest('#pal-add')){ disarm(); openPresetForm(null); return; }
+    var chip=ev.target.closest('.pal-chip');
+    if(!chip || !chip.dataset.payload) return;
+    var was=chip.classList.contains('armed');
+    disarm();
+    if(!was){ chip.classList.add('armed'); _armed=JSON.parse(chip.dataset.payload); showToast('Tap days to apply. Tap the chip again or press Esc to stop.'); }
+  });
+  pal.addEventListener('dragstart', function(ev){
+    var chip=ev.target.closest('.pal-chip'); if(!chip || !chip.dataset.payload) return;
+    ev.dataTransfer.setData('text/plain', chip.dataset.payload);
+    ev.dataTransfer.effectAllowed='copy';
+    disarm();
+  });
+  document.addEventListener('keydown', function(ev){ if(ev.key==='Escape') disarm(); });
+}
+
+// ── Grid ─────────────────────────────────────────────────────
+function buildGrid(){
+  var grid=document.getElementById('grid');
+  if(!state.startDate){ grid.innerHTML=''; return; }
+  var html='';
+  for(var w=0;w<state.weeks;w++){
+    var ws=addDaysStr(state.startDate,w*7);
+    html+='<div class="week-label">Week '+(w+1)+': '+fmtD(ws)+' to '+fmtD(addDaysStr(ws,6))+'</div><div class="week-block">';
+    for(var i=0;i<7;i++){ html+=dayRowHtml(addDaysStr(ws,i)); }
+    html+='</div>';
+  }
+  grid.innerHTML=html;
+  document.getElementById('grid-sub').textContent='Weekends are shaded and public holidays highlighted. Dots mark days with findings: red for breaches, amber for flags, grey for notes.';
+  updateDots();
+}
+function dayRowHtml(d){
+  var e=state.roster[d]||{};
+  var dw=dowOf(d), isWk=(dw===0||dw===6), ph=NSW_PUBLIC_HOLIDAYS[d];
+  var cls='day-row'+(ph?' holiday':(isWk?' weekend':''));
+  var chips=['working','off','leave','ado']; if(ph) chips.push('ph');
+  var labels={working:'Working',off:'Day off',leave:'Leave',ado:'ADO',ph:'PH'};
+  var chipHtml=chips.map(function(c){
+    return '<button type="button" class="chip'+(e.status===c?' on-'+c:'')+'" data-date="'+d+'" data-chip="'+c+'">'+labels[c]+'</button>';
+  }).join('');
+  chipHtml+='<button type="button" class="chip'+(e.onCall?' on-oncall':'')+'" data-date="'+d+'" data-chip="oncall" title="Rostered on call this day (can sit alongside a shift or a day off)">On call</button>';
+  var timesHtml='';
+  if(e.status==='working'){
+    timesHtml='<span class="times"><span class="tl">Rostered</span>'
+      +'<input type="time" data-date="'+d+'" data-field="start" value="'+(e.start||'')+'">'
+      +'<span style="color:var(--text-faint)">-</span>'
+      +'<input type="time" data-date="'+d+'" data-field="finish" value="'+(e.finish||'')+'"></span>';
+    if(state.useActuals){
+      timesHtml+='<span class="actual-wrap"><span class="tl">Worked</span>'
+        +'<input type="time" data-date="'+d+'" data-field="aStart" value="'+(e.aStart||'')+'" title="Actual start (optional)">'
+        +'<span style="color:var(--text-faint)">-</span>'
+        +'<input type="time" data-date="'+d+'" data-field="aFinish" value="'+(e.aFinish||'')+'" title="Actual finish (optional)"></span>';
+    }
+  } else if(state.useActuals){
+    timesHtml='<span class="actual-wrap"><span class="tl">Worked</span>'
+      +'<input type="time" data-date="'+d+'" data-field="aStart" value="'+(e.aStart||'')+'" title="Unrostered duty start (optional)">'
+      +'<span style="color:var(--text-faint)">-</span>'
+      +'<input type="time" data-date="'+d+'" data-field="aFinish" value="'+(e.aFinish||'')+'" title="Unrostered duty finish (optional)"></span>';
+  }
+  if(state.useActuals){
+    if(e.rcStart||e.rcFinish||e._rcOpen){
+      timesHtml+='<span class="actual-wrap"><span class="tl">Recall</span>'
+        +'<input type="time" data-date="'+d+'" data-field="rcStart" value="'+(e.rcStart||'')+'" title="Recall start">'
+        +'<span style="color:var(--text-faint)">-</span>'
+        +'<input type="time" data-date="'+d+'" data-field="rcFinish" value="'+(e.rcFinish||'')+'" title="Recall finish">'
+        +'<button type="button" class="rc-del" data-date="'+d+'" title="Remove this recall">&times;</button></span>';
+    } else {
+      timesHtml+='<button type="button" class="rc-add" data-date="'+d+'" title="Add a physical recall or second attendance for this day">+ Recall</button>';
+    }
+  }
+  return '<div class="'+cls+'" data-date="'+d+'">'
+    +'<div class="day-id"><span class="dn">'+fmtD(d)+'</span>'+(ph?'<span class="ph-name">'+esc(ph)+'</span>':'')+'</div>'
+    +'<div class="chips">'+chipHtml+'</div>'+timesHtml
+    +'<div class="day-flags" data-flags="'+d+'"></div></div>';
+}
+function refreshDayRow(d){
+  var row=document.querySelector('.day-row[data-date="'+d+'"]');
+  if(!row) return;
+  var tmp=document.createElement('div'); tmp.innerHTML=dayRowHtml(d);
+  row.replaceWith(tmp.firstChild);
+}
+function wireGrid(){
+  var grid=document.getElementById('grid');
+  grid.addEventListener('click', function(ev){
+    var rcAdd=ev.target.closest('.rc-add');
+    if(rcAdd){ entryFor(rcAdd.dataset.date)._rcOpen=true; saveState(); refreshDayRow(rcAdd.dataset.date); return; }
+    var rcDel=ev.target.closest('.rc-del');
+    if(rcDel){ var eD=entryFor(rcDel.dataset.date); delete eD.rcStart; delete eD.rcFinish; delete eD._rcOpen; saveState(); refreshDayRow(rcDel.dataset.date); scheduleAnalyse(); return; }
+    var chip=ev.target.closest('.chip');
+    if(chip){
+      var d=chip.dataset.date, c=chip.dataset.chip;
+      var e=entryFor(d);
+      if(c==='oncall'){ e.onCall=!e.onCall; }
+      else { e.status = (e.status===c) ? null : c; }
+      saveState(); refreshDayRow(d); scheduleAnalyse();
+      return;
+    }
+    if(_armed){
+      if(ev.target.closest('input,button,select,.times,.actual-wrap')) return;
+      var row=ev.target.closest('.day-row');
+      if(row) applyPayload(row.dataset.date, _armed);
+    }
+  });
+  grid.addEventListener('change', function(ev){
+    var inp=ev.target;
+    if(!inp.dataset || !inp.dataset.field) return;
+    var e=entryFor(inp.dataset.date);
+    e[inp.dataset.field]=inp.value||null;
+    saveState(); scheduleAnalyse();
+  });
+  grid.addEventListener('dragover', function(ev){
+    var row=ev.target.closest('.day-row');
+    if(row){ ev.preventDefault(); ev.dataTransfer.dropEffect='copy'; row.classList.add('dragover'); }
+  });
+  grid.addEventListener('dragleave', function(ev){
+    var row=ev.target.closest('.day-row');
+    if(row) row.classList.remove('dragover');
+  });
+  grid.addEventListener('drop', function(ev){
+    var row=ev.target.closest('.day-row');
+    if(!row) return;
+    ev.preventDefault(); ev.stopPropagation();
+    row.classList.remove('dragover');
+    try{
+      var payload=JSON.parse(ev.dataTransfer.getData('text/plain'));
+      if(payload && payload.kind) applyPayload(row.dataset.date,payload);
+    }catch(e){}
+  });
+}
+
+// ── Analyse and render findings ──────────────────────────────
+function scheduleAnalyse(){
+  clearTimeout(_analyseTimer);
+  _analyseTimer=setTimeout(runAnalysis,250);
+}
+function runAnalysis(){
+  if(!state.startDate) return;
+  _lastResult=analyseRoster(state.roster,{ startDate:state.startDate, weeks:state.weeks, publishedDate:state.publishedDate||null, useActuals:state.useActuals });
+  renderFindings(_lastResult);
+  updateDots();
+  renderReport();
+}
+function sevDotClass(sev){ return sev==='breach'?'breach':(sev==='info'?'info':'risk'); }
+function updateDots(){
+  document.querySelectorAll('.day-flags').forEach(function(el){ el.innerHTML=''; });
+  if(!_lastResult) return;
+  var map={};
+  _lastResult.findings.forEach(function(f){
+    (f.dates||[]).forEach(function(d){
+      var rank={breach:0,risk:1,advisory:1,info:2};
+      if(!(d in map) || rank[f.sev]<rank[map[d].sev]) map[d]={sev:f.sev,count:1};
+      else map[d].count++;
+    });
+  });
+  Object.keys(map).forEach(function(d){
+    var el=document.querySelector('.day-flags[data-flags="'+d+'"]');
+    if(el) el.innerHTML='<span class="fdot '+sevDotClass(map[d].sev)+'"></span>'+(map[d].count>1?'<span class="fcount">'+map[d].count+'</span>':'');
+  });
+}
+var TIER_META={
+  mandatory:{ title:'Award and NSW Health Policy Directives', note:'Public Hospital Medical Officers (State) Award 2023 (varied 1 July 2024) and PD2019_027 Employment Arrangements for Medical Officers in the NSW Public Health Service.' },
+  handbook:{ title:'NSW Health Rostering Resource Manual, Rostering Best Practice (May 2025)', note:'NSW Health direction to roster creators and managers. Where the manual restates a Policy Directive standard (the 14 h shift maximum and the 10 h break), those findings appear in the section above, with both citations.' },
+  whs:{ title:'SafeWork NSW Codes of Practice', note:'Managing the risk of fatigue at work, and the Healthcare and social assistance industry Code, Part 3.2 (Fatigue), which applies these duties to hospitals specifically. From 1 July 2026, s26A of the WHS Act makes it a duty to comply with an approved code, or to manage the risk to an equal or higher standard.' }
+};
+function renderFindings(result){
+  var box=document.getElementById('findings');
+  var anyShifts=result.stats.workingDays>0;
+  if(!anyShifts){
+    box.innerHTML='<p style="font-size:13px;color:var(--text-muted);margin:0">Findings will appear here once the roster has working days with times.</p>';
+    return;
+  }
+  var html='';
+  ['mandatory','handbook','whs'].forEach(function(tier){
+    var rows=result.findings.filter(function(f){return f.tier===tier;});
+    var breaches=rows.filter(function(f){return f.sev==='breach';}).length;
+    html+='<div class="tier"><div class="tier-head"><h3>'+TIER_META[tier].title+'</h3>'
+      +'<span class="tally">'+(rows.length? breaches+' breach'+(breaches===1?'':'es')+', '+(rows.length-breaches)+' other finding'+((rows.length-breaches)===1?'':'s') : 'no findings')+'</span></div>'
+      +'<p class="tier-note">'+TIER_META[tier].note+'</p>';
+    if(!rows.length){
+      html+='<div class="allclear">&#10003; No findings against these provisions in the entered roster.</div>';
+    }
+    rows.forEach(function(f){
+      html+='<div class="finding sev-'+f.sev+'"><div class="fmsg">'+esc(f.msg)+'</div><div class="fbadges">'
+        +(f.basis==='worked'?'<span class="basis-worked">As worked</span>':'')
+        +'<span class="cite">'+esc(f.cite)+'</span></div></div>';
+    });
+    html+='</div>';
+  });
+  box.innerHTML=html;
+}
+function renderReport(){
+  var pre=document.getElementById('report');
+  if(!_lastResult || !state.startDate){ pre.textContent=''; return; }
+  pre.textContent=buildEvidenceReport(_lastResult,{name:state.name,hospital:state.hospital,term:state.term});
+}
+
+// ── Import preview and apply ─────────────────────────────────
+function showImportPreview(label){
+  var preview=document.getElementById('import-preview');
+  var list=document.getElementById('preview-list');
+  var count=document.getElementById('preview-count');
+  preview.style.display='block';
+  var wEnd=state.startDate?windowEndStr():null;
+  var outside=state.startDate?_pendingImport.filter(function(e){return e.date<state.startDate||e.date>wEnd;}).length:0;
+  count.textContent='('+_pendingImport.length+' days'+(label?' - '+label:'')+(outside?'; '+outside+' outside the current view but still saved':'')+')';
+  list.innerHTML=_pendingImport.map(function(e){
+    var d=new Date(e.date+'T00:00:00');
+    var isWk=d.getDay()===0||d.getDay()===6;
+    var timeStr=e.start&&e.finish ? e.start+'-'+e.finish+(e.onCall?' <span style="color:var(--navy);font-weight:700">+ on call</span>':'') :
+      e.onCall ? '<span style="color:var(--navy);font-weight:700">On call</span>' :
+      e.status==='leave' ? '<span style="color:var(--note-amber)">Leave</span>' :
+      e.status==='ado' ? '<span style="color:#4a56b8">ADO</span>' :
+      e.status==='ph' ? '<span style="color:var(--note-amber)">Public holiday</span>' :
+      e.status==='off' ? '<span style="color:var(--text-muted)">Day off</span>' :
+      '<span style="color:var(--text-muted)">-</span>';
+    return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-bottom:1px solid var(--border-light);font-size:12px'+(isWk?';background:var(--surface-alt)':'')+'">'
+      +'<span style="color:var(--text-muted);min-width:96px"><strong>'+fmtD(e.date)+'</strong></span>'
+      +'<span style="font-family:\'DM Mono\',monospace">'+timeStr+'</span></div>';
+  }).join('');
+  preview.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function confirmImport(){
+  if(!_pendingImport.length) return;
+  var filled=0, ocCount=0, minD=null, maxD=null;
+  _pendingImport.forEach(function(entry){
+    var e=entryFor(entry.date);
+    if(entry.start||entry.status){
+      e.status=entry.status||(entry.start?'working':null);
+      e.start=entry.start||null;
+      e.finish=entry.finish||null;
+    }
+    if(entry.onCall){ e.onCall=true; ocCount++; }
+    if(entry.start) filled++;
+    if(!minD||entry.date<minD) minD=entry.date;
+    if(!maxD||entry.date>maxD) maxD=entry.date;
+  });
+  var moved=false;
+  if(state.startDate && minD){
+    var wEnd=windowEndStr();
+    var inside=_pendingImport.filter(function(e){return e.date>=state.startDate && e.date<=wEnd;}).length;
+    if(inside < _pendingImport.length/2){
+      var start=new Date(minD+'T00:00:00');
+      start.setDate(start.getDate()-((start.getDay()+6)%7));   // Monday on or before the first imported day
+      state.startDate=localDateStr(start.getTime());
+      var needed=Math.ceil((daysBetween(state.startDate,maxD)+1)/7);
+      state.weeks=[2,4,8,13].filter(function(w){return w>=needed;})[0]||13;
+      document.getElementById('start-date').value=state.startDate;
+      document.getElementById('weeks').value=String(state.weeks);
+      moved=true;
+    }
+  }
+  saveState(); cancelImport(); buildGrid(); runAnalysis();
+  showToast(filled+' working day'+(filled===1?'':'s')+' filled'+(ocCount?'; '+ocCount+' on-call day'+(ocCount===1?'':'s'):'')+(moved?'; view moved to the week of '+fmtD(state.startDate):''));
+}
+function cancelImport(){
+  _pendingImport=[];
+  document.getElementById('import-preview').style.display='none';
+}
+
+// Merge same-date import entries (e.g. an all-day on-call event plus a shift)
+function mergeImports(list){
+  var byDate={}, order=[];
+  list.forEach(function(e){
+    if(!byDate[e.date]){ byDate[e.date]={date:e.date,start:null,finish:null,status:null,onCall:false,note:''}; order.push(e.date); }
+    var m=byDate[e.date];
+    if(e.onCall) m.onCall=true;
+    if(e.start&&e.finish&&!m.start){ m.start=e.start; m.finish=e.finish; m.status='working'; }
+    if(e.status&&e.status!=='working'&&!m.start&&!m.status) m.status=e.status;
+    if(!m.note&&e.note) m.note=e.note;
+  });
+  order.sort();
+  return order.map(function(d){ return byDate[d]; });
+}
+
+// ── Paste parser (adapted from Smart Hours v1.0.4) ──────────
+function parsePastedRoster(){
+  var text=document.getElementById('paste-text').value.trim();
+  if(!text){ showToast('Nothing to parse'); return; }
+  var ref=state.startDate||null;
+  var currentYear=new Date().getFullYear();
+  var lines=text.split(/\n/).map(function(l){return l.trim();}).filter(Boolean);
+  var imports=[];
+  lines.forEach(function(line){
+    var parsed=parseRosterLine(line,currentYear,ref);
+    if(parsed && (parsed.status!==null || parsed.onCall)) imports.push(parsed);
+  });
+  if(!imports.length){ showToast('Could not parse any roster entries from the text'); return; }
+  _pendingImport=mergeImports(imports);
+  document.getElementById('paste-area').style.display='none';
+  showImportPreview(imports.length+' entries parsed from text');
+}
+function parseRosterLine(line,currentYear,refDateStr){
+  var date=extractDateFromLine(line,currentYear,refDateStr);
+  if(!date) return null;
+  if(/(^|\s)(on[- ]?call|oncall|o\/c)(\s|$)/i.test(line)){
+    // times on an on-call line are the on-call period, not a shift
+    return {date:date,start:null,finish:null,status:null,onCall:true,note:''};
+  }
+  var times=extractTimesFromLine(line);
+  if(times) return {date:date,start:times.start,finish:times.finish,status:'working',note:''};
+  var isLeave=/(^|\s)(leave|al|annual leave|sick|facs)(\s|$)/i.test(line);
+  var isADO=/(^|\s)ado(\s|$)/i.test(line);
+  var isPH=/(^|\s)(public holiday|ph)(\s|$)/i.test(line);
+  var isOff=/(^|\s)(day off|off|rdo|not working|free|nil)(\s|$)/i.test(line)&&!isLeave&&!isADO;
+  if(isLeave) return {date:date,start:null,finish:null,status:'leave',note:''};
+  if(isADO) return {date:date,start:null,finish:null,status:'ado',note:''};
+  if(isPH) return {date:date,start:null,finish:null,status:'ph',note:''};
+  if(isOff) return {date:date,start:null,finish:null,status:'off',note:''};
+  var shiftTimes=resolveNamedShift(line);
+  if(shiftTimes) return {date:date,start:shiftTimes.start,finish:shiftTimes.finish,status:'working',note:''};
+  return {date:date,start:null,finish:null,status:null,note:line};
+}
+function inferRosterYear(month,day,refDateStr){
+  var ref=refDateStr?new Date(refDateStr+'T00:00:00'):new Date();
+  var refTs=ref.getTime();
+  var best=ref.getFullYear(), bestDiff=Infinity;
+  [ref.getFullYear()-1,ref.getFullYear(),ref.getFullYear()+1].forEach(function(y){
+    var d=new Date(y,month-1,day);
+    var diff=Math.abs(d.getTime()-refTs);
+    if(diff<bestDiff){ bestDiff=diff; best=y; }
+  });
+  return best;
+}
+function extractDateFromLine(line,currentYear,refDateStr){
+  var m=line.match(/(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})/);
+  if(m){
+    var day=m[1].padStart(2,'0'), month=m[2].padStart(2,'0'), year=m[3];
+    if(year.length===2) year='20'+year;
+    return year+'-'+month+'-'+day;
+  }
+  m=line.match(/(\d{1,2})[\/\-\.](\d{1,2})(?!\d)/);
+  if(m&&parseInt(m[2],10)<=12){
+    var d2=m[1].padStart(2,'0'), mo2=m[2].padStart(2,'0');
+    return inferRosterYear(parseInt(mo2,10),parseInt(d2,10),refDateStr)+'-'+mo2+'-'+d2;
+  }
+  var months={jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12'};
+  m=line.match(/(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*(?:\s+(\d{4}))?/i);
+  if(m){
+    var d3=m[1].padStart(2,'0'), mo3=months[m[2].substring(0,3).toLowerCase()];
+    var y3=m[3]||inferRosterYear(parseInt(mo3,10),parseInt(d3,10),refDateStr);
+    return y3+'-'+mo3+'-'+d3;
+  }
+  m=line.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s+(\d{4}))?/i);
+  if(m){
+    var d4=m[2].padStart(2,'0'), mo4=months[m[1].substring(0,3).toLowerCase()];
+    var y4=m[3]||inferRosterYear(parseInt(mo4,10),parseInt(d4,10),refDateStr);
+    return y4+'-'+mo4+'-'+d4;
+  }
+  return null;
+}
+function extractTimesFromLine(line){
+  var m=line.match(/(\d{3,4})\s*[\-\u2013\u2014to\/]+\s*(\d{3,4})/);
+  if(m){
+    var s=m[1].padStart(4,'0'), f=m[2].padStart(4,'0');
+    return {start:s.substring(0,2)+':'+s.substring(2), finish:f.substring(0,2)+':'+f.substring(2)};
+  }
+  m=line.match(/(\d{1,2}:\d{2})\s*[\-\u2013\u2014to\/]+\s*(\d{1,2}:\d{2})/);
+  if(m){
+    return {start:m[1].length===4?'0'+m[1]:m[1], finish:m[2].length===4?'0'+m[2]:m[2]};
+  }
+  m=line.match(/(\d{1,2}(?::\d{2})?\s*[ap]m)\s*[\-\u2013\u2014to\/]+\s*(\d{1,2}(?::\d{2})?\s*[ap]m)/i);
+  if(m){ return {start:parseAmPm(m[1]),finish:parseAmPm(m[2])}; }
+  return null;
+}
+function parseAmPm(str){
+  var isPM=/pm/i.test(str), isAM=/am/i.test(str);
+  var clean=str.replace(/[ap]m/gi,'').trim();
+  var parts=clean.indexOf(':')>=0?clean.split(':'):[clean,'00'];
+  var hh=parseInt(parts[0],10), mm=parts[1];
+  if(isPM&&hh<12) hh+=12;
+  if(isAM&&hh===12) hh=0;
+  return String(hh).padStart(2,'0')+':'+mm.padStart(2,'0');
+}
+function resolveNamedShift(line){
+  var lower=line.toLowerCase();
+  if(/\b(long day|ld)\b/.test(lower)) return {start:'08:00',finish:'22:00'};
+  if(/\b(night|nights?|nd|noc)\b/.test(lower)) return {start:'21:30',finish:'08:30'};
+  if(/\b(evening|eve|pm shift|arvo)\b/.test(lower)) return {start:'14:00',finish:'22:30'};
+  if(/\b(early|am shift|morning)\b/.test(lower)) return {start:'07:00',finish:'15:30'};
+  if(/\b(twilight)\b/.test(lower)) return {start:'16:00',finish:'00:00'};
+  if(/\b(day shift|days?)\b/.test(lower)&&!/off|leave|ado/.test(lower)) return {start:'08:00',finish:'16:30'};
+  return null;
+}
+
+// ── ICS import (adapted from Smart Hours v1.0.4) ─────────────
+function handleICSFile(file){
+  var reader=new FileReader();
+  reader.onload=function(e){
+    try{
+      var events=parseICS(e.target.result);
+      if(!events.length){ showToast('No events found in calendar file'); return; }
+      var mapped=[];
+      events.forEach(function(ev){
+        if(/\bon[- ]?call\b/i.test(ev.summary||'')){
+          mapped.push({date:ev.date,start:null,finish:null,status:null,onCall:true,note:ev.summary||''});
+          return;
+        }
+        var start=ev.start, finish=ev.finish, status='working';
+        if(ev.allDay){
+          var inferred=safeAllDayStatus(ev.summary);
+          if(inferred){ status=inferred; start=null; finish=null; }
+          else{
+            var named=resolveNamedShift(ev.summary||'');
+            if(named){ start=named.start; finish=named.finish; } else return;
+          }
+        } else if((!start||!finish)&&ev.summary){
+          var named2=resolveNamedShift(ev.summary||'');
+          if(named2){ start=named2.start; finish=named2.finish; }
+        }
+        if(status==='working'&&(!start||!finish)) return;
+        mapped.push({date:ev.date,start:start,finish:finish,status:status,note:ev.summary||''});
+      });
+      if(!mapped.length){ showToast('No roster-like events found in calendar file'); return; }
+      _pendingImport=mergeImports(mapped);
+      showImportPreview(mapped.length+' events from calendar');
+    }catch(err){ showToast('Could not parse calendar file - '+(err.message||'unknown error')); }
+  };
+  reader.readAsText(file);
+}
+function unfoldICS(text){ return String(text||'').replace(/\r\n[ \t]/g,'').replace(/\n[ \t]/g,''); }
+function parseICS(text){
+  var events=[];
+  var blocks=unfoldICS(text).split('BEGIN:VEVENT');
+  for(var i=1;i<blocks.length;i++){
+    var block=blocks[i].split('END:VEVENT')[0];
+    var summary=extractICSField(block,'SUMMARY')||'';
+    var dtstart=extractICSProperty(block,'DTSTART');
+    var dtend=extractICSProperty(block,'DTEND');
+    if(!dtstart||!dtstart.value) continue;
+    var start=parseICSDateTime(dtstart.value,dtstart.params);
+    var end=dtend&&dtend.value?parseICSDateTime(dtend.value,dtend.params):null;
+    if(!start||!start.date) continue;
+    events.push({date:start.date,start:start.time,finish:end?end.time:null,summary:summary.trim(),allDay:!!start.allDay});
+  }
+  return events.sort(function(a,b){ return (String(a.date)+String(a.start||'')).localeCompare(String(b.date)+String(b.start||'')); });
+}
+function extractICSProperty(block,field){
+  var regex=new RegExp('^'+field+'((?:;[^:\\r\\n]*)*):(.*)$','mi');
+  var match=block.match(regex);
+  if(!match) return null;
+  var params={};
+  (match[1]||'').split(';').filter(Boolean).forEach(function(part){
+    var eq=part.indexOf('=');
+    if(eq>0) params[part.slice(0,eq).toUpperCase()]=part.slice(eq+1);
+  });
+  return {value:(match[2]||'').trim(),params:params};
+}
+function extractICSField(block,field){ var p=extractICSProperty(block,field); return p?p.value:null; }
+function parseICSDateTime(val,params){
+  try{
+    params=params||{};
+    var raw=String(val||'').trim();
+    if(!raw) return null;
+    if((params.VALUE||'').toUpperCase()==='DATE'||/^\d{8}$/.test(raw)){
+      return {date:raw.slice(0,4)+'-'+raw.slice(4,6)+'-'+raw.slice(6,8),time:null,allDay:true};
+    }
+    var utc=raw.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?Z$/);
+    if(utc){
+      var d=new Date(Date.UTC(+utc[1],+utc[2]-1,+utc[3],+utc[4],+utc[5],+(utc[6]||0)));
+      return {date:localDateStr(d.getTime()),time:pad2(d.getHours())+':'+pad2(d.getMinutes()),allDay:false};
+    }
+    var loc=raw.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?$/);
+    if(loc){ return {date:loc[1]+'-'+loc[2]+'-'+loc[3],time:loc[4]+':'+loc[5],allDay:false}; }
+    return null;
+  }catch(err){ return null; }
+}
+function safeAllDayStatus(summary){
+  var lower=String(summary||'').toLowerCase();
+  if(/\b(leave|annual leave|al\b|sick|sl\b|facs|carer|parental|study leave|conference leave)\b/.test(lower)) return 'leave';
+  if(/\b(ado|rdo)\b/.test(lower)) return 'ado';
+  if(/\b(day off|off duty|off|free day|nil shift|no shift)\b/.test(lower)) return 'off';
+  if(/\b(public holiday|ph)\b/.test(lower)) return 'ph';
+  return null;
+}
+
+// ── HealthRoster xlsx import (adapted from Smart Hours) ──────
+function handleXlsxFile(file){
+  if(typeof XLSX==='undefined'){
+    var script=document.createElement('script');
+    script.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    script.onload=function(){ readHealthRosterFile(file); };
+    script.onerror=function(){ showToast('Could not load spreadsheet library - check internet connection'); };
+    document.head.appendChild(script);
+  } else readHealthRosterFile(file);
+}
+function readHealthRosterFile(file){
+  var reader=new FileReader();
+  reader.onload=function(e){
+    try{
+      var wb=XLSX.read(e.target.result,{type:'array',cellDates:true});
+      var imports=parseHealthRoster(wb);
+      if(!imports.length){ showToast('Could not extract shifts from this file - try paste roster text instead'); return; }
+      _pendingImport=imports;
+      showImportPreview(imports.length+' entries from HealthRoster');
+    }catch(err){ showToast('Error reading file - is this a valid spreadsheet?'); }
+  };
+  reader.readAsArrayBuffer(file);
+}
+function parseHealthRoster(wb){
+  var imports=[];
+  var sheet=wb.Sheets[wb.SheetNames[0]];
+  var data=XLSX.utils.sheet_to_json(sheet,{header:1,defval:''});
+  if(!data.length) return [];
+  var headerRow=-1,dateCol=-1,startCol=-1,endCol=-1,dutyCol=-1;
+  for(var r=0;r<Math.min(data.length,15);r++){
+    var row=data[r].map(function(c){return String(c).toLowerCase().trim();});
+    var dIdx=row.findIndex(function(c){return c==='date'||c==='roster date'||c==='shift date';});
+    var sIdx=row.findIndex(function(c){return c==='start'||c==='start time'||c==='actual start'||c==='planned start';});
+    var eIdx=row.findIndex(function(c){return c==='end'||c==='end time'||c==='finish'||c==='finish time'||c==='actual end'||c==='planned end';});
+    if(dIdx>=0&&sIdx>=0&&eIdx>=0){
+      headerRow=r; dateCol=dIdx; startCol=sIdx; endCol=eIdx;
+      dutyCol=row.findIndex(function(c){return c==='duty'||c==='shift'||c==='shift type'||c==='assignment';});
+      break;
+    }
+  }
+  if(headerRow<0){
+    for(var r2=0;r2<Math.min(data.length,20);r2++){
+      var row2=data[r2];
+      if(!row2||row2.length<3) continue;
+      if(parseCellAsDate(row2[0])&&parseCellAsTime(row2[1])&&parseCellAsTime(row2[2])){
+        headerRow=r2-1; dateCol=0; startCol=1; endCol=2; dutyCol=row2.length>3?3:-1;
+        break;
+      }
+    }
+  }
+  if(headerRow<-1||dateCol<0) return [];
+  for(var dr=headerRow+1;dr<data.length;dr++){
+    var dRow=data[dr];
+    if(!dRow||dRow.length<=Math.max(dateCol,startCol,endCol)) continue;
+    var dateVal=parseCellAsDate(dRow[dateCol]);
+    var startVal=parseCellAsTime(dRow[startCol]);
+    var endVal=parseCellAsTime(dRow[endCol]);
+    if(!dateVal) continue;
+    var dutyStr=dutyCol>=0?String(dRow[dutyCol]).toLowerCase():'';
+    var isOnCall=/on.?call/i.test(dutyStr);
+    var isLeave=/leave|al\b|sick|facs/i.test(dutyStr)&&!isOnCall;
+    var isOff=/off|rdo|free|nil/i.test(dutyStr)&&!isLeave&&!isOnCall;
+    if(isOnCall) imports.push({date:dateVal,start:null,finish:null,status:null,onCall:true,note:dutyStr});
+    else if(isLeave) imports.push({date:dateVal,start:null,finish:null,status:'leave',note:dutyStr});
+    else if(isOff) imports.push({date:dateVal,start:null,finish:null,status:'off',note:''});
+    else if(startVal&&endVal) imports.push({date:dateVal,start:startVal,finish:endVal,status:'working',note:dutyStr||''});
+  }
+  return mergeImports(imports);
+}
+function parseCellAsDate(val){
+  if(!val) return null;
+  if(val instanceof Date&&!isNaN(val)) return localDateStr(val.getTime());
+  var s=String(val).trim();
+  if(/^\d{4}-\d{2}-\d{2}/.test(s)) return s.substring(0,10);
+  var m=s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})/);
+  if(m){ var year=m[3]; if(year.length===2) year='20'+year; return year+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'); }
+  if(/^\d{5}$/.test(s)){ var d=new Date((parseInt(s,10)-25569)*86400000); if(!isNaN(d)) return localDateStr(d.getTime()); }
+  return null;
+}
+function parseCellAsTime(val){
+  if(!val&&val!==0) return null;
+  if(val instanceof Date&&!isNaN(val)) return val.toTimeString().slice(0,5);
+  var s=String(val).trim();
+  var ampm=safeParseAmPm(s);
+  if(ampm) return ampm;
+  var m=s.match(/^(\d{1,2}):(\d{2})/);
+  if(m) return m[1].padStart(2,'0')+':'+m[2];
+  m=s.match(/^(\d{3,4})$/);
+  if(m){ var p=m[1].padStart(4,'0'); return p.substring(0,2)+':'+p.substring(2); }
+  var num=parseFloat(s);
+  if(Number.isFinite(num)&&num>=0&&num<1){
+    var totalMins=Math.min(Math.round(num*1440),1439);
+    return pad2(Math.floor(totalMins/60))+':'+pad2(totalMins%60);
+  }
+  return null;
+}
+function safeParseAmPm(value){
+  if(value==null) return null;
+  var s=String(value).trim();
+  var m=s.match(/^(\d{1,2})(?::?(\d{2}))?\s*([ap])\.?m?\.?$/i);
+  if(!m) return null;
+  var hh=parseInt(m[1],10), mm=m[2]||'00', mer=m[3].toLowerCase();
+  if(mer==='p'&&hh<12) hh+=12;
+  if(mer==='a'&&hh===12) hh=0;
+  return String(hh).padStart(2,'0')+':'+String(parseInt(mm,10)).padStart(2,'0');
+}
+
+// ── Copy previous fortnight ──────────────────────────────────
+function copyPrevFortnight(){
+  if(!state.startDate){ showToast('Set a start date first'); return; }
+  var imports=[], found=0;
+  for(var i=0;i<14;i++){
+    var src=addDaysStr(state.startDate,i-14), dst=addDaysStr(state.startDate,i);
+    var e=state.roster[src];
+    if(e&&(e.status||e.start||e.onCall)){
+      imports.push({date:dst,start:e.start||null,finish:e.finish||null,status:e.status||null,onCall:!!e.onCall,note:''});
+      if(e.status==='working'&&e.start) found++;
+    }
+  }
+  if(!found){ showToast('No working days found in the previous fortnight'); return; }
+  _pendingImport=imports;
+  showImportPreview('copied from the previous fortnight');
+}
+
+// ── Files: document-level dropzone ───────────────────────────
+function routeFile(file){
+  var name=(file.name||'').toLowerCase();
+  if(/\.(ics|ical|ifb|icalendar)$/.test(name)) handleICSFile(file);
+  else if(/\.(xlsx|xls|csv)$/.test(name)) handleXlsxFile(file);
+  else if(/\.json$/.test(name)) importJsonFile(file);
+  else showToast('Unsupported file type - use .ics, .xlsx, .csv or .json');
+}
+function wireDropzone(){
+  var dz=document.getElementById('dropzone');
+  document.addEventListener('dragenter', function(ev){
+    if(ev.dataTransfer&&Array.prototype.some.call(ev.dataTransfer.types||[],function(t){return t==='Files';})){
+      _dragDepth++; dz.classList.add('show');
+    }
+  });
+  document.addEventListener('dragleave', function(){ _dragDepth=Math.max(0,_dragDepth-1); if(!_dragDepth) dz.classList.remove('show'); });
+  document.addEventListener('dragover', function(ev){
+    if(ev.dataTransfer&&Array.prototype.some.call(ev.dataTransfer.types||[],function(t){return t==='Files';})) ev.preventDefault();
+  });
+  document.addEventListener('drop', function(ev){
+    _dragDepth=0; dz.classList.remove('show');
+    if(ev.dataTransfer&&ev.dataTransfer.files&&ev.dataTransfer.files.length){
+      ev.preventDefault();
+      routeFile(ev.dataTransfer.files[0]);
+    }
+  });
+}
+
+// ── Export / import / clear ──────────────────────────────────
+function download(filename,text,mime){
+  var blob=new Blob([text],{type:mime||'text/plain'});
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(blob); a.download=filename;
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },400);
+}
+function importJsonFile(file){
+  var reader=new FileReader();
+  reader.onload=function(e){
+    try{
+      var s=JSON.parse(e.target.result);
+      if(!s||typeof s!=='object'||!s.roster) throw new Error('not a roster export');
+      Object.assign(state,s); state.roster=s.roster||{}; migratePresets();
+      saveState(); initInputsFromState(); renderPalette(); buildGrid(); runAnalysis();
+      showToast('Data imported');
+    }catch(err){ showToast('Could not import - is this a Roster Checker export?'); }
+  };
+  reader.readAsText(file);
+}
+function clearAll(){
+  if(!confirm('Erase all roster data, presets and details saved in this browser? This cannot be undone. Consider exporting first.')) return;
+  localStorage.removeItem(LS_KEY);
+  state={startDate:currentMonday(),weeks:2,publishedDate:null,useActuals:false,name:'',hospital:'',term:'',roster:{},presets:clonePresets(DEFAULT_PRESETS)};
+  saveState(); initInputsFromState(); renderPalette(); buildGrid(); runAnalysis();
+  showToast('All data cleared');
+}
+
+// ── Wiring and init ──────────────────────────────────────────
+function initInputsFromState(){
+  document.getElementById('start-date').value=state.startDate||'';
+  document.getElementById('weeks').value=String(state.weeks||2);
+  document.getElementById('published-date').value=state.publishedDate||'';
+  document.getElementById('use-actuals').checked=!!state.useActuals;
+  document.getElementById('ev-name').value=state.name||'';
+  document.getElementById('ev-hospital').value=state.hospital||'';
+  document.getElementById('ev-term').value=state.term||'';
+}
+function wireControls(){
+  document.getElementById('start-date').addEventListener('change', function(){ state.startDate=this.value||null; saveState(); buildGrid(); runAnalysis(); });
+  document.getElementById('weeks').addEventListener('change', function(){ state.weeks=parseInt(this.value,10)||2; saveState(); buildGrid(); runAnalysis(); });
+  document.getElementById('published-date').addEventListener('change', function(){ state.publishedDate=this.value||null; saveState(); runAnalysis(); });
+  document.getElementById('use-actuals').addEventListener('change', function(){ state.useActuals=this.checked; saveState(); buildGrid(); runAnalysis(); });
+  ['name','hospital','term'].forEach(function(k){
+    document.getElementById('ev-'+k).addEventListener('input', function(){ state[k]=this.value; saveState(); renderReport(); });
+  });
+  document.getElementById('btn-paste').addEventListener('click', function(){
+    var a=document.getElementById('paste-area');
+    a.style.display=a.style.display==='none'?'block':'none';
+    if(a.style.display==='block') document.getElementById('paste-text').focus();
+  });
+  document.getElementById('btn-parse').addEventListener('click', parsePastedRoster);
+  document.getElementById('btn-paste-cancel').addEventListener('click', function(){ document.getElementById('paste-area').style.display='none'; });
+  document.getElementById('ics-file').addEventListener('change', function(){ if(this.files[0]) handleICSFile(this.files[0]); this.value=''; });
+  document.getElementById('xlsx-file').addEventListener('change', function(){ if(this.files[0]) handleXlsxFile(this.files[0]); this.value=''; });
+  document.getElementById('json-file').addEventListener('change', function(){ if(this.files[0]) importJsonFile(this.files[0]); this.value=''; });
+  document.getElementById('btn-copy-prev').addEventListener('click', copyPrevFortnight);
+  document.getElementById('btn-apply-import').addEventListener('click', confirmImport);
+  document.getElementById('btn-cancel-import').addEventListener('click', cancelImport);
+  document.getElementById('np-save').addEventListener('click', function(){
+    var label=document.getElementById('np-label').value.trim();
+    var s=document.getElementById('np-start').value, fi=document.getElementById('np-finish').value;
+    if(!label||!s||!fi){ showToast('Preset needs a name, start and finish'); return; }
+    var f=document.getElementById('preset-form');
+    var idx=f.dataset.edit===''?null:parseInt(f.dataset.edit,10);
+    if(idx===null) state.presets.push({label:label,start:s,finish:fi});
+    else state.presets[idx]={label:label,start:s,finish:fi};
+    saveState(); renderPalette(); closePresetForm();
+    showToast(idx===null?'Preset saved':'Preset updated');
+  });
+  document.getElementById('np-delete').addEventListener('click', function(){
+    var f=document.getElementById('preset-form');
+    if(f.dataset.edit==='') return;
+    state.presets.splice(parseInt(f.dataset.edit,10),1);
+    saveState(); renderPalette(); closePresetForm();
+    showToast('Preset removed');
+  });
+  document.getElementById('np-cancel').addEventListener('click', closePresetForm);
+  document.getElementById('np-reset').addEventListener('click', function(){
+    if(!confirm('Replace all presets with the five built-in defaults? Custom and edited presets will be removed.')) return;
+    state.presets=clonePresets(DEFAULT_PRESETS);
+    saveState(); renderPalette(); closePresetForm();
+    showToast('Default presets restored');
+  });
+  document.getElementById('btn-copy-report').addEventListener('click', function(){
+    var text=document.getElementById('report').textContent;
+    if(!text){ showToast('Nothing to copy yet'); return; }
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(function(){ showToast('Summary copied'); },function(){ showToast('Copy failed - select the text manually'); });
+    } else showToast('Copy not supported here - select the text manually');
+  });
+  document.getElementById('btn-download-report').addEventListener('click', function(){
+    var text=document.getElementById('report').textContent;
+    if(!text){ showToast('Nothing to download yet'); return; }
+    download('roster-review-'+(state.startDate||'period')+'.txt', text, 'text/plain');
+  });
+  document.getElementById('btn-export').addEventListener('click', function(){
+    download('asmof-roster-checker-export.json', JSON.stringify(state,null,2), 'application/json');
+  });
+  document.getElementById('btn-clear').addEventListener('click', clearAll);
+}
+
+(function init(){
+  loadState();
+  migratePresets();
+  if(!state.startDate) state.startDate=currentMonday();
+  initInputsFromState();
+  renderPalette();
+  wirePalette();
+  wireGrid();
+  wireControls();
+  wireDropzone();
+  buildGrid();
+  runAnalysis();
+})();
+</script>
+</body>
+</html>
